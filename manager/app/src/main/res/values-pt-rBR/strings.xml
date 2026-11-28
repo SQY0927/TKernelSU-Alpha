@@ -70,8 +70,6 @@
     <string name="enable_web_debugging_summary">Pode ser usado para depurar o WebUI. Por favor, ative somente quando necessário.</string>
     <string name="download_dialog_title">Insira o URL da imagem</string>
     <string name="download_dialog_msg">Imagem OTA completa ou imagem de fábrica</string>
-\nSó use esta opção após a conclusão do OTA.
-\nDeseja continuar?</string>
     <string name="settings_uninstall">Desinstalar</string>
     <string name="settings_uninstall_temporary">Desinstalar temporariamente</string>
     <string name="settings_uninstall_permanent">Desinstalar permanentemente</string>

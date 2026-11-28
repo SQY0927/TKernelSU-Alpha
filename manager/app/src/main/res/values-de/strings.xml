@@ -67,8 +67,6 @@
     <string name="enable_web_debugging_summary">Kann zum Fehlerbeheben der WebUI verwendet werden. Bitte nur im Notfall aktivieren.</string>
     <string name="download_dialog_title">Bild-URL eingeben</string>
     <string name="download_dialog_msg">Vollständiges OTA-Image oder Factory-Image</string>
-\nBenutze dies nur nach Fertigstellung des OTA.
-\nFortfahren?</string>
     <string name="grant_root_failed">Root-Zugriff konnte nicht gewährt werden!</string>
     <string name="open">Öffnen</string>
     <string name="settings_uninstall_temporary">Temporär deinstallieren</string>

@@ -73,8 +73,6 @@
     <string name="enable_web_debugging_summary">Используется для отладки WebUI. Пожалуйста, включайте только при необходимости.</string>
     <string name="download_dialog_title">Введите URL образа</string>
     <string name="download_dialog_msg">Полный OTA-образ или заводской образ</string>
-\n Используйте эту опцию только после завершения OTA.
-\n Продолжить?</string>
     <string name="settings_uninstall_temporary">Удалить на время</string>
     <string name="settings_uninstall_permanent_message">Удалить TKernelSU (root и все модули) полностью.</string>
     <string name="settings_uninstall_permanent">Удалить полностью</string>
