@@ -223,7 +223,7 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
             scall = &scalls[hook_idx];
             entry = READ_ONCE(scall->hl);
             if (!entry) {
-                pr_err("lsm_hook: %s: no hook at offset %ld\n", hook->head_name ?: "unknown", hook->offset);
+                pr_err("lsm_hook: %s: no hook at offset %d\n", hook->head_name ?: "unknown", hook->offset);
                 ret = -ENOENT;
                 goto out_unlock;
             }
