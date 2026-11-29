@@ -5,22 +5,15 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Parcelable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Adb
-import androidx.compose.material.icons.rounded.DeleteForever
-import androidx.compose.material.icons.rounded.RemoveModerator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
-import hanasakikoi.tklsu.moe.R
 import hanasakikoi.tklsu.moe.ui.util.FlashResult
 import hanasakikoi.tklsu.moe.ui.util.flashModule
-import hanasakikoi.tklsu.moe.ui.util.uninstallPermanently
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -32,27 +25,10 @@ enum class FlashingStatus {
     FAILED
 }
 
-enum class UninstallType(val icon: ImageVector, val title: Int, val message: Int) {
-    TEMPORARY(
-        Icons.Rounded.RemoveModerator,
-        R.string.settings_uninstall_temporary,
-        R.string.settings_uninstall_temporary_message
-    ),
-    PERMANENT(
-        Icons.Rounded.DeleteForever,
-        R.string.settings_uninstall_permanent,
-        R.string.settings_uninstall_permanent_message
-    ),
-    NONE(Icons.Rounded.Adb, 0, 0)
-}
-
 @Parcelize
 sealed class FlashIt : Parcelable {
     @Parcelize
     data class FlashModules(val uris: List<Uri>) : FlashIt()
-
-    @Parcelize
-    data object FlashUninstall : FlashIt()
 }
 
 fun flashModulesSequentially(
@@ -81,8 +57,6 @@ fun flashIt(
         is FlashIt.FlashModules -> {
             flashModulesSequentially(flashIt.uris, onStdout, onStderr)
         }
-
-        FlashIt.FlashUninstall -> uninstallPermanently(onStdout, onStderr)
     }
 }
 
@@ -144,7 +118,8 @@ fun saveLog(
     showMessage: (String) -> Unit
 ): () -> Unit {
     return {
-        scope.launch {
+        // 日志可能很长，写文件放到 IO 线程，避免阻塞主线程
+        scope.launch(Dispatchers.IO) {
             val format = SimpleDateFormat("yyyy-MM-dd-HH-mm-ss", Locale.getDefault())
             val date = format.format(Date())
             val file = File(
@@ -152,7 +127,9 @@ fun saveLog(
                 "tklsu_install_log_${date}.log"
             )
             file.writeText(logContent.toString())
-            showMessage("Log saved to ${file.absolutePath}")
+            withContext(Dispatchers.Main) {
+                showMessage("Log saved to ${file.absolutePath}")
+            }
         }
     }
 }

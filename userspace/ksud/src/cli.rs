@@ -37,6 +37,10 @@ enum Commands {
     #[command(hide = true)]
     Sulogd,
 
+    /// Stream raw AVC lines targeting ksu into the dedicated log. Not for user.
+    #[command(hide = true)]
+    Avclogd,
+
     /// Trigger `boot-complete` event
     BootCompleted,
 
@@ -265,6 +269,12 @@ enum Sepolicy {
         /// sepolicy statements
         sepolicy: String,
     },
+
+    /// Read the fixed-path allow list
+    Rules,
+
+    /// Apply the fixed-path allow list
+    ApplyRules,
 }
 
 #[derive(clap::Subcommand, Debug)]
@@ -644,6 +654,13 @@ pub fn run() -> Result<()> {
             Sepolicy::Patch { sepolicy } => crate::sepolicy::live_patch(&sepolicy),
             Sepolicy::Apply { file } => crate::sepolicy::apply_file(file),
             Sepolicy::Check { sepolicy } => crate::sepolicy::check_rule(&sepolicy),
+            Sepolicy::Rules => crate::sepolicy::print_allowlist_default(),
+            Sepolicy::ApplyRules => crate::sepolicy::bootstrap_allowlist_default().map(|count| {
+                println!(
+                    "Applied {count} allow rule(s) from {}",
+                    crate::defs::SEPOLICY_RULES_PATH
+                );
+            }),
         },
         Commands::LateLoad {
             magica,
@@ -676,6 +693,7 @@ pub fn run() -> Result<()> {
             Ok(())
         }
         Commands::Sulogd => sulog::run_sulogd(),
+        Commands::Avclogd => crate::avclog::run_avclogd(),
         Commands::Profile { command } => match command {
             Profile::GetSepolicy { package } => crate::profile::get_sepolicy(&package),
             Profile::SetSepolicy { package, policy } => {

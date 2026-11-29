@@ -1,6 +1,8 @@
 #include "selinux.h"
 #include "linux/cred.h"
+#include "linux/errno.h"
 #include "linux/sched.h"
+#include "linux/string.h"
 #include "objsec.h"
 #include "linux/version.h"
 #include "klog.h" // IWYU pragma: keep
@@ -217,6 +219,46 @@ bool is_init(const struct cred *cred)
 bool is_adbd(const struct cred *cred)
 {
     return is_sid_match(cred, cached_adbd_sid, ADBD_CONTEXT);
+}
+
+u32 ksu_current_sid(void)
+{
+    return current_sid();
+}
+
+int ksu_current_domain_type(char *buf, size_t size)
+{
+    struct lsm_context ctx;
+    const char *role_end;
+    const char *type_start;
+    const char *level_start;
+    size_t type_len;
+    int rc = 0;
+
+    if (!buf || !size)
+        return -EINVAL;
+    if (__security_secid_to_secctx(current_sid(), &ctx))
+        return -EINVAL;
+
+    role_end = strchr(ctx.context, ':');
+    type_start = role_end ? strchr(role_end + 1, ':') : NULL;
+    level_start = type_start ? strchr(type_start + 1, ':') : NULL;
+    if (!level_start) {
+        rc = -EINVAL;
+        goto out;
+    }
+
+    type_len = (size_t)(level_start - (type_start + 1));
+    if (type_len >= size) {
+        rc = -ERANGE;
+        goto out;
+    }
+    memcpy(buf, type_start + 1, type_len);
+    buf[type_len] = '\0';
+
+out:
+    __security_release_secctx(&ctx);
+    return rc;
 }
 
 void escape_to_root_for_adb_root(void)

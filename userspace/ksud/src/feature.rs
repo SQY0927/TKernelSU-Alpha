@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::defs;
 use crate::feature_id::{FeatureId, parse_feature_id};
@@ -14,12 +15,30 @@ const FEATURE_CONFIG_PATH: &str = concatcp!(defs::WORKING_DIR, ".feature_config"
 const FEATURE_MAGIC: u32 = 0x7f4b5355;
 const FEATURE_VERSION: u32 = 1;
 
+// 本次开机是否已经应用过固定路径允许清单，避免开机阶段重复换策略。
+static SEPOLICY_RULES_APPLIED: AtomicBool = AtomicBool::new(false);
+
 fn on_feature_applied(feature_id: FeatureId, value: u64) {
     if feature_id == FeatureId::Sulog
         && value != 0
         && let Err(err) = sulog::ensure_sulogd_running()
     {
         log::warn!("failed to ensure sulogd is running after feature init: {err:#}");
+    }
+
+    if feature_id == FeatureId::SepolicyRules && value != 0 {
+        match crate::sepolicy::bootstrap_allowlist_default() {
+            Ok(count) => {
+                SEPOLICY_RULES_APPLIED.store(true, Ordering::Relaxed);
+                log::info!("sepolicy_rules: applied {count} allow rule(s)");
+            }
+            Err(err) => log::warn!("sepolicy_rules: apply allow list failed: {err:#}"),
+        }
+    }
+
+    // 运行期开启窄路隐藏时也要拉起 AVC 日志抓取，不必等到下次开机
+    if feature_id == FeatureId::TaskSchedHide && value != 0 {
+        crate::avclog::ensure_avclogd_running();
     }
 }
 
@@ -159,6 +178,30 @@ pub fn apply_config(features: &HashMap<u32, u64>) {
     }
 
     log::info!("Applied {applied} features successfully");
+}
+
+/// 默认开启或配置里已开启时，在开机阶段应用一次固定路径允许清单。
+///
+/// 解析和校验都在用户态完成；这里只在 feature 处于开启状态时读文件并应用。
+pub fn apply_sepolicy_rules_default_if_enabled() {
+    if SEPOLICY_RULES_APPLIED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+
+    let enabled = crate::ksucalls::get_feature(FeatureId::SepolicyRules as u32)
+        .is_ok_and(|state| state.supported && state.value != 0);
+    if !enabled {
+        log::info!("sepolicy_rules: disabled, skip allow list");
+        return;
+    }
+
+    match crate::sepolicy::bootstrap_allowlist_default() {
+        Ok(count) => log::info!("sepolicy_rules: applied {count} allow rule(s) at boot"),
+        Err(err) => {
+            SEPOLICY_RULES_APPLIED.store(false, Ordering::Relaxed);
+            log::warn!("sepolicy_rules: apply allow list failed: {err:#}");
+        }
+    }
 }
 
 pub fn get_feature(id: &str) -> Result<()> {

@@ -222,12 +222,13 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
             }
             scall = &scalls[hook_idx];
             entry = READ_ONCE(scall->hl);
-            if (entry) {
-                slot = (void **)((char *)entry + hook->hook_offset);
-                current_origin = READ_ONCE(*slot);
-            } else {
-                current_origin = NULL;
+            if (!entry) {
+                pr_err("lsm_hook: %s: no hook at offset %ld\n", hook->head_name ?: "unknown", hook->offset);
+                ret = -ENOENT;
+                goto out_unlock;
             }
+            slot = (void **)((char *)entry + hook->hook_offset);
+            current_origin = READ_ONCE(*slot);
             pr_info("found real slot %ld orig %pSb\n", i, current_origin);
 
             if (current_origin == hook->replacement) {
@@ -254,6 +255,12 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
         goto out_unlock;
     }
 
+    /*
+     * 必须先发布 original 再替换槽位：补丁写入后其他 CPU 可能立刻进入
+     * replacement，若此时 original 仍为 NULL，钩子会调用空指针。
+     */
+    hook->original = selected_origin;
+
     if (ksu_lsm_hook_patch_slot(selected_slot, hook->replacement)) {
         pr_err("lsm_hook: failed to patch %s\n", hook->head_name ?: "unknown");
         ret = -EFAULT;
@@ -273,7 +280,6 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
 
     hook->entry = selected_entry;
     hook->scall = selected_scall;
-    hook->original = selected_origin;
     pr_info("lsm_hook: patched %s hook slot %px from %px to %px\n", hook->head_name ?: "unknown", selected_slot,
             selected_origin, hook->replacement);
 #else
@@ -365,6 +371,9 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
         goto out_unlock;
     }
 
+    /* 同上：先发布 original，再让槽位指向 replacement。 */
+    hook->original = selected_origin;
+
     if (selected_origin) {
         pr_info("patch func addr\n");
         ret = ksu_lsm_hook_patch_slot(selected_slot, hook->replacement);
@@ -380,7 +389,6 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
     }
 
     hook->entry = selected_entry;
-    hook->original = selected_origin;
     pr_info("lsm_hook: patched %s hook slot %px from %px to %px\n", hook->head_name ?: "unknown", selected_slot,
             selected_origin, hook->replacement);
 #endif

@@ -32,6 +32,17 @@ bool is_init(const struct cred *cred);
 
 bool is_adbd(const struct cred *cred);
 
+/*
+ * 取当前任务的 SELinux SID（未启用 SELinux 或尚未初始化时返回 0）。
+ */
+u32 ksu_current_sid(void);
+
+/*
+ * 取当前任务的 SELinux 域类型（u:r:<type>:s0[:cats] 里的 <type>）。
+ * 成功返回 0；域名无法解析或缓冲区不足时返回负错误码。
+ */
+int ksu_current_domain_type(char *buf, size_t size);
+
 void apply_kernelsu_rules();
 
 int handle_sepolicy(void __user *user_data, u64 data_len);

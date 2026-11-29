@@ -317,13 +317,6 @@ fun removeAsRoot(path: String): Boolean {
     return ShellUtils.fastCmdResult(getRootShell(), "rm -rf ${path.shellQuote()}")
 }
 
-fun uninstallPermanently(
-    onStdout: (String) -> Unit, onStderr: (String) -> Unit
-): FlashResult {
-    val result = flashWithIO("${getKsuDaemonPath().shellQuote()} uninstall --package-name ${BuildConfig.APPLICATION_ID}", onStdout, onStderr)
-    return FlashResult(result)
-}
-
 fun reboot(reason: String = "") {
     if (reason == "soft_reboot") {
         execKsud("soft-reboot", true, true)

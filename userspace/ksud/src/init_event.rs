@@ -31,6 +31,9 @@ pub fn on_post_fs_data() -> Result<()> {
         return Ok(());
     }
 
+    // 无论是否安全模式，本次开机都要清空上一轮 AVC 日志（不跨重启保留）
+    crate::avclog::prepare_boot_log();
+
     let safe_mode = crate::utils::is_safe_mode();
     let wait = ScriptWait::Until(Instant::now() + defs::BOOT_STAGE_TIMEOUT);
 
@@ -95,6 +98,13 @@ pub fn on_post_fs_data() -> Result<()> {
         warn!("safe mode, skip load feature config");
     } else if let Err(e) = crate::feature::init_features() {
         warn!("init features failed: {e}");
+    }
+
+    // 固定路径允许清单：feature 默认开启时也要应用一次（配置里没有该 id 时
+    // init_features 不会触发 on_feature_applied）。
+    if !is_safe_mode() {
+        crate::feature::apply_sepolicy_rules_default_if_enabled();
+        crate::avclog::ensure_avclogd_running();
     }
 
     // execute metamodule post-fs-data script first (priority)

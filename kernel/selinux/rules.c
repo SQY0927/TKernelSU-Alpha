@@ -163,6 +163,9 @@ void apply_kernelsu_rules()
     ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "getpgid");
     ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "sigkill");
 
+    // 允许 system_server（OomAdjuster）调整 ksu 域进程的调度策略
+    ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "setsched");
+
     /*
      * perf HAL 访问 /data/adb 下节点的放行（实测通过的默认内存策略）。
      * 联发科等没有 vendor_hal_perf_default 的策略里该类型不存在，

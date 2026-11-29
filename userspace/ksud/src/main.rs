@@ -12,6 +12,8 @@
 )]
 
 mod apk_sign;
+#[cfg(target_os = "android")]
+mod avclog;
 mod assets;
 mod boot_patch;
 #[cfg(target_os = "android")]

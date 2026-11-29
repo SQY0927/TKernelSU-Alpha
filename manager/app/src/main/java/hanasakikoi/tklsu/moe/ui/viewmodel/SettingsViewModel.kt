@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,10 +18,12 @@ import hanasakikoi.tklsu.moe.R
 import hanasakikoi.tklsu.moe.data.repository.SettingsRepository
 import hanasakikoi.tklsu.moe.data.repository.SettingsRepositoryImpl
 import hanasakikoi.tklsu.moe.ksuApp
+import hanasakikoi.tklsu.moe.ui.screen.settings.FEATURE_SEPOLICY_RULES
 import hanasakikoi.tklsu.moe.ui.screen.settings.FEATURE_SU_COMPAT_PATH_FACCESSAT
 import hanasakikoi.tklsu.moe.ui.screen.settings.FEATURE_SU_COMPAT_PATH_FACCESSAT2
 import hanasakikoi.tklsu.moe.ui.screen.settings.FEATURE_SU_COMPAT_PATH_NEWFSTATAT
 import hanasakikoi.tklsu.moe.ui.screen.settings.FEATURE_SU_COMPAT_PATH_STATX
+import hanasakikoi.tklsu.moe.ui.screen.settings.FEATURE_TASK_SETSCHED_HIDE
 import hanasakikoi.tklsu.moe.ui.screen.settings.PathEntranceState
 import hanasakikoi.tklsu.moe.ui.screen.settings.SettingsUiState
 import hanasakikoi.tklsu.moe.ui.theme.ColorMode
@@ -32,6 +35,9 @@ class SettingsViewModel(
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
+    /** 刷新一次要跑十余次 root 查询，页面切换/回前台时避免重复触发。 */
+    private var refreshJob: Job? = null
+
     companion object {
         private const val SELINUX_UPDATE_TIMEOUT_MS = 15_000L
     }
@@ -41,7 +47,9 @@ class SettingsViewModel(
     }
 
     fun refresh() {
-        viewModelScope.launch {
+        if (refreshJob?.isActive == true) return
+        // 一次刷新包含 SharedPreferences 首次读取与十余次 root 查询，整体放到 IO 线程
+        refreshJob = viewModelScope.launch(Dispatchers.IO) {
             val themeMode = repo.themeMode
             val miuixMonet = repo.miuixMonet
             val keyColor = repo.keyColor
@@ -100,6 +108,8 @@ class SettingsViewModel(
             } else {
                 repo.getHideKallsymsPersistValue() == 1L
             }
+            val taskSchedHide = loadPathEntrance(FEATURE_TASK_SETSCHED_HIDE)
+            val sepolicyRules = loadPathEntrance(FEATURE_SEPOLICY_RULES)
             val isDefaultUmountModules = repo.isDefaultUmountModules()
             val uiMode = repo.uiMode
             val autoJailbreak = repo.autoJailbreak
@@ -136,6 +146,8 @@ class SettingsViewModel(
                     isShellSuAdbOnlyEnabled = isShellSuAdbOnlyEnabled,
                     hideKallsymsStatus = hideKallsymsStatus,
                     isHideKallsymsEnabled = isHideKallsymsEnabled,
+                    taskSchedHide = taskSchedHide,
+                    sepolicyRules = sepolicyRules,
                     kernelUmountStatus = kernelUmountStatus,
                     isKernelUmountEnabled = isKernelUmountEnabled,
                     selinuxHideStatus = selinuxHideStatus,
@@ -414,6 +426,16 @@ class SettingsViewModel(
             }
         }
     }
+
+    fun setTaskSchedHideEnabled(enabled: Boolean) =
+        setPathEntrance(FEATURE_TASK_SETSCHED_HIDE, enabled) { s ->
+            s.copy(taskSchedHide = s.taskSchedHide.copy(enabled = enabled))
+        }
+
+    fun setSepolicyRulesEnabled(enabled: Boolean) =
+        setPathEntrance(FEATURE_SEPOLICY_RULES, enabled) { s ->
+            s.copy(sepolicyRules = s.sepolicyRules.copy(enabled = enabled))
+        }
 
     fun setAdbRootEnabled(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {

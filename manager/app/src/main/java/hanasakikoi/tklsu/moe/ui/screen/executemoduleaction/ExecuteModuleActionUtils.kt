@@ -99,7 +99,8 @@ fun saveLog(
     showMessage: (String) -> Unit
 ): () -> Unit {
     return {
-        scope.launch {
+        // 日志可能很长，写文件放到 IO 线程，避免阻塞主线程
+        scope.launch(Dispatchers.IO) {
             val format = SimpleDateFormat("yyyy-MM-dd-HH-mm-ss", Locale.getDefault())
             val date = format.format(Date())
             val file = File(
@@ -107,7 +108,9 @@ fun saveLog(
                 "${fileNamePrefix}_${date}.log"
             )
             file.writeText(logContent.toString())
-            showMessage("Log saved to ${file.absolutePath}")
+            withContext(Dispatchers.Main) {
+                showMessage("Log saved to ${file.absolutePath}")
+            }
         }
     }
 }

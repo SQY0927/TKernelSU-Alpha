@@ -24,10 +24,12 @@ pub enum FeatureId {
     SuCompatPathFaccessat = 13,
     SuCompatPathFaccessat2 = 14,
     SuCompatPathNewfstatat = 15,
+    SepolicyRules = 16,
+    TaskSchedHide = 17,
 }
 
 impl FeatureId {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 15] = [
         Self::SuCompat,
         Self::KernelUmount,
         Self::Sulog,
@@ -41,6 +43,8 @@ impl FeatureId {
         Self::SuCompatPathFaccessat,
         Self::SuCompatPathFaccessat2,
         Self::SuCompatPathNewfstatat,
+        Self::SepolicyRules,
+        Self::TaskSchedHide,
     ];
 
     pub const fn from_u32(id: u32) -> Option<Self> {
@@ -59,6 +63,8 @@ impl FeatureId {
             13 => Some(Self::SuCompatPathFaccessat),
             14 => Some(Self::SuCompatPathFaccessat2),
             15 => Some(Self::SuCompatPathNewfstatat),
+            16 => Some(Self::SepolicyRules),
+            17 => Some(Self::TaskSchedHide),
             _ => None,
         }
     }
@@ -79,6 +85,8 @@ impl FeatureId {
             Self::SuCompatPathFaccessat => "su_compat_path_faccessat",
             Self::SuCompatPathFaccessat2 => "su_compat_path_faccessat2",
             Self::SuCompatPathNewfstatat => "su_compat_path_newfstatat",
+            Self::SepolicyRules => "sepolicy_rules",
+            Self::TaskSchedHide => "task_setsched_hide",
         }
     }
 
@@ -122,6 +130,12 @@ impl FeatureId {
             Self::SuCompatPathNewfstatat => {
                 "SU Path Masquerade (newfstatat) - report /system/bin/su as present for newfstatat()"
             }
+            Self::SepolicyRules => {
+                "SELinux Allow List - apply the fixed-path editable allow list in userspace at boot"
+            }
+            Self::TaskSchedHide => {
+                "task_setscheduler Hide - hide ksu-domain tasks from apps that cannot see other processes (ESRCH/ENOENT, no AVC)"
+            }
         }
     }
 }
@@ -142,6 +156,8 @@ pub fn parse_feature_id(name: &str) -> Result<FeatureId> {
         "su_compat_path_faccessat" | "13" => Ok(FeatureId::SuCompatPathFaccessat),
         "su_compat_path_faccessat2" | "14" => Ok(FeatureId::SuCompatPathFaccessat2),
         "su_compat_path_newfstatat" | "15" => Ok(FeatureId::SuCompatPathNewfstatat),
+        "sepolicy_rules" | "16" => Ok(FeatureId::SepolicyRules),
+        "task_setsched_hide" | "17" => Ok(FeatureId::TaskSchedHide),
         _ => bail!("Unknown feature: {name}"),
     }
 }

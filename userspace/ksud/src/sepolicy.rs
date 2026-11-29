@@ -1,5 +1,8 @@
 use anyhow::{Context, Result, bail};
 use derive_new::new;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, chown};
 use nom::{
     AsChar, IResult, Parser,
     branch::alt,
@@ -765,6 +768,144 @@ pub fn live_patch(policy: &str) -> Result<()> {
 pub fn apply_file<P: AsRef<Path>>(path: P) -> Result<()> {
     let input = std::fs::read_to_string(path)?;
     live_patch(&input)
+}
+
+/// 严格解析固定路径允许清单：一行一条，只接受普通 `allow` 规则。
+///
+/// 解析和校验都放在用户态；读到 `deny`/`permissive`/`type` 等任何非 allow
+/// 语句直接报错，不把清单变成通用策略修改入口。
+fn parse_allowlist(input: &str) -> Result<Vec<PolicyStatement<'_>>> {
+    let mut statements = Vec::new();
+
+    for (index, raw_line) in input.lines().enumerate() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let line = line.strip_suffix(';').map(str::trim).unwrap_or(line);
+        if line.is_empty() {
+            continue;
+        }
+
+        match PolicyStatement::parse(line) {
+            Ok((rest, statement)) if rest.trim().is_empty() => match statement {
+                PolicyStatement::NormalPerm(perm) if perm.op == "allow" => {
+                    statements.push(PolicyStatement::NormalPerm(perm));
+                }
+                PolicyStatement::NormalPerm(perm) => {
+                    bail!(
+                        "line {}: only 'allow' is permitted, got '{}'",
+                        index + 1,
+                        perm.op
+                    );
+                }
+                _ => bail!("line {}: only normal 'allow' rules are permitted", index + 1),
+            },
+            _ => bail!("line {}: failed to parse: {}", index + 1, raw_line.trim()),
+        }
+    }
+
+    Ok(statements)
+}
+
+pub fn apply_allowlist_file<P: AsRef<Path>>(path: P) -> Result<usize> {
+    let path = path.as_ref();
+    let input = std::fs::read_to_string(path)
+        .with_context(|| format!("Failed to read allow list {}", path.display()))?;
+    let statements = parse_allowlist(&input)?;
+    let count = statements.len();
+    apply_rules_batch(&statements, true)?;
+    Ok(count)
+}
+
+/// 允许清单模板：只含说明与示例，不预设任何实际规则。
+const SEPOLICY_RULES_TEMPLATE: &str = "\
+# TKernelSU SELinux 允许清单（外置补充层）
+#
+# 说明：
+# - 本文件只做“补充允许”，不会覆盖内核内置规则或系统内置规则。
+# - 一行一条规则，语法：allow <源类型> <目标类型> <类> <权限>;
+# - 只接受 allow；deny / permissive / type / *xperm 等一律拒绝。
+# - 修改后执行 `ksud sepolicy apply-rules` 立即生效，或下次开机自动加载。
+# - 支持 # 注释与行尾 ;；源/目标可用 { a b } 集合。
+#
+# 写法示例（默认全部为注释，不会生效）：
+# allow system_server ksu process setsched;
+# allow untrusted_app ksu process getattr;
+# allow { system_server vendor_hal_perf_default } ksu process { getsched getpgid };
+";
+
+/// 允许清单不存在时创建模板：属主 root、权限 0600，已有内容不覆盖。
+fn ensure_allowlist_template(path: &Path) -> Result<()> {
+    if path.exists() {
+        return Ok(());
+    }
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("Failed to create {}", parent.display()))?;
+    }
+
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(mut file) => {
+            file.write_all(SEPOLICY_RULES_TEMPLATE.as_bytes())
+                .with_context(|| format!("Failed to write {}", path.display()))?;
+            file.sync_all().ok();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+                .with_context(|| format!("Failed to chmod {}", path.display()))?;
+            if let Err(err) = chown(path, Some(0), Some(0)) {
+                log::warn!("allow list chown {} failed: {err}", path.display());
+            }
+            log::info!("created allow list template {}", path.display());
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(err) => {
+            return Err(err).with_context(|| format!("Failed to create {}", path.display()));
+        }
+    }
+
+    Ok(())
+}
+
+/// 开机自举：不存在则生成模板，存在则读取并应用，不覆盖已有内容。
+pub fn bootstrap_allowlist_default() -> Result<usize> {
+    ensure_allowlist_template(Path::new(crate::defs::SEPOLICY_RULES_PATH))?;
+    apply_allowlist_default()
+}
+
+/// 应用固定路径允许清单；文件不存在时视为空清单。
+pub fn apply_allowlist_default() -> Result<usize> {
+    let path = Path::new(crate::defs::SEPOLICY_RULES_PATH);
+    if !path.exists() {
+        log::info!("allow list {} not found, skip", path.display());
+        return Ok(0);
+    }
+
+    let count = apply_allowlist_file(path)?;
+    log::info!(
+        "applied {count} sepolicy allow rule(s) from {}",
+        path.display()
+    );
+    Ok(count)
+}
+
+/// 读取固定路径允许清单（供入口打印）。
+pub fn print_allowlist_default() -> Result<()> {
+    let path = Path::new(crate::defs::SEPOLICY_RULES_PATH);
+    if !path.exists() {
+        println!("Allow list not found: {}", path.display());
+        return Ok(());
+    }
+
+    let input = std::fs::read_to_string(path)
+        .with_context(|| format!("Failed to read allow list {}", path.display()))?;
+    print!("{input}");
+    Ok(())
 }
 
 pub fn check_rule(policy: &str) -> Result<()> {

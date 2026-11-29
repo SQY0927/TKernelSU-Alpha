@@ -27,6 +27,8 @@ static const char *const feature_names[KSU_FEATURE_MAX] = {
     [KSU_FEATURE_SU_COMPAT_PATH_FACCESSAT] = "su_compat_path_faccessat",
     [KSU_FEATURE_SU_COMPAT_PATH_FACCESSAT2] = "su_compat_path_faccessat2",
     [KSU_FEATURE_SU_COMPAT_PATH_NEWFSTATAT] = "su_compat_path_newfstatat",
+    [KSU_FEATURE_SEPOLICY_RULES] = "sepolicy_rules",
+    [KSU_FEATURE_TASK_SETSCHED_HIDE] = "task_setsched_hide",
 };
 
 // Features forced by boot config. Written only while parsing module params

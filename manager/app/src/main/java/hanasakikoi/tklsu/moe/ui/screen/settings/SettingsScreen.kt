@@ -91,37 +91,42 @@ fun SettingPager(
         }
     }
 
-    val actions = SettingsScreenActions(
-        onOpenTheme = { navigator.push(Route.ColorPalette) },
-        onSetUiModeIndex = { index ->
-            viewModel.setUiMode(if (index == 0) UiMode.Miuix.value else UiMode.Material.value)
-        },
-        onSetSuCompatEnabled = viewModel::setSuCompatEnabled,
-        onSetStatxEnabled = viewModel::setStatxEnabled,
-        onSetFaccessatEnabled = viewModel::setFaccessatEnabled,
-        onSetFaccessat2Enabled = viewModel::setFaccessat2Enabled,
-        onSetNewfstatatEnabled = viewModel::setNewfstatatEnabled,
-        onSetKernelUmountEnabled = viewModel::setKernelUmountEnabled,
-        onSetSelinuxHideEnabled = viewModel::setSelinuxHideEnabled,
-        onSetGlobalSelinuxEnforcing = { enforcing ->
-            if (enforcing) {
-                viewModel.setGlobalSelinuxEnforcing(true)
-            } else {
-                // 切到宽松模式必须先确认，弹窗本身不做任何切换
-                showPermissiveWarning = true
-            }
-        },
-        onSetSulogEnabled = viewModel::setSulogEnabled,
-        onSetAdbRootEnabled = viewModel::setAdbRootEnabled,
-        onSetShellSuAdbOnlyEnabled = viewModel::setShellSuAdbOnlyEnabled,
-        onSetHideKallsymsEnabled = viewModel::setHideKallsymsEnabled,
-        onSetDefaultUmountModules = viewModel::setDefaultUmountModules,
-        onSetEnableWebDebugging = viewModel::setEnableWebDebugging,
-        onSetAutoJailbreak = viewModel::setAutoJailbreak,
-        onSetUseSoftReboot = viewModel::setUseSoftReboot,
-        onOpenSendLog = { showSendLog = true },
-        onOpenAbout = { navigator.push(Route.About) },
-    )
+    // 两套界面共用同一份 action 集合；remember 后重组不再重建整组 lambda，避免整页连锁重组
+    val actions = remember(viewModel, navigator) {
+        SettingsScreenActions(
+            onOpenTheme = { navigator.push(Route.ColorPalette) },
+            onSetUiModeIndex = { index ->
+                viewModel.setUiMode(if (index == 0) UiMode.Miuix.value else UiMode.Material.value)
+            },
+            onSetSuCompatEnabled = viewModel::setSuCompatEnabled,
+            onSetStatxEnabled = viewModel::setStatxEnabled,
+            onSetFaccessatEnabled = viewModel::setFaccessatEnabled,
+            onSetFaccessat2Enabled = viewModel::setFaccessat2Enabled,
+            onSetNewfstatatEnabled = viewModel::setNewfstatatEnabled,
+            onSetKernelUmountEnabled = viewModel::setKernelUmountEnabled,
+            onSetSelinuxHideEnabled = viewModel::setSelinuxHideEnabled,
+            onSetGlobalSelinuxEnforcing = { enforcing ->
+                if (enforcing) {
+                    viewModel.setGlobalSelinuxEnforcing(true)
+                } else {
+                    // 切到宽松模式必须先确认，弹窗本身不做任何切换
+                    showPermissiveWarning = true
+                }
+            },
+            onSetSulogEnabled = viewModel::setSulogEnabled,
+            onSetAdbRootEnabled = viewModel::setAdbRootEnabled,
+            onSetShellSuAdbOnlyEnabled = viewModel::setShellSuAdbOnlyEnabled,
+            onSetHideKallsymsEnabled = viewModel::setHideKallsymsEnabled,
+            onSetTaskSchedHideEnabled = viewModel::setTaskSchedHideEnabled,
+            onSetSepolicyRulesEnabled = viewModel::setSepolicyRulesEnabled,
+            onSetDefaultUmountModules = viewModel::setDefaultUmountModules,
+            onSetEnableWebDebugging = viewModel::setEnableWebDebugging,
+            onSetAutoJailbreak = viewModel::setAutoJailbreak,
+            onSetUseSoftReboot = viewModel::setUseSoftReboot,
+            onOpenSendLog = { showSendLog = true },
+            onOpenAbout = { navigator.push(Route.About) },
+        )
+    }
 
     if (showPermissiveWarning) {
         PermissiveWarningDialog(

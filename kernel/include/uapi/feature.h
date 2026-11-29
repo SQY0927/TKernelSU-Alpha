@@ -20,7 +20,11 @@ enum ksu_feature_id {
     KSU_FEATURE_SU_COMPAT_PATH_FACCESSAT = 13,
     KSU_FEATURE_SU_COMPAT_PATH_FACCESSAT2 = 14,
     KSU_FEATURE_SU_COMPAT_PATH_NEWFSTATAT = 15,
-    KSU_FEATURE_MAX = 16
+    // 固定路径 allow 清单：内核只保存开关，用户态负责读取/解析/应用
+    KSU_FEATURE_SEPOLICY_RULES = 16,
+    // task_setscheduler 窄路隐藏：普通应用访问 ksu 域进程/标签时按对象返回无此进程/无此文件
+    KSU_FEATURE_TASK_SETSCHED_HIDE = 17,
+    KSU_FEATURE_MAX = 18
 };
 
 #endif

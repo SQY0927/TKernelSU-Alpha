@@ -32,6 +32,8 @@
 #include "feature/hide_kallsyms.h"
 #include "feature/hide_proc_modules.h"
 #include "feature/avc_silent.h"
+#include "feature/sepolicy_rules.h"
+#include "feature/task_setsched_hide.h"
 
 #if defined(__x86_64__) && !defined(CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER)
 #include <asm/cpufeature.h>
@@ -166,6 +168,8 @@ int __init kernelsu_init(void)
     ksu_hide_kallsyms_init();
     ksu_hide_proc_modules_init();
     ksu_avc_silent_init();
+    ksu_sepolicy_rules_init();
+    ksu_task_setsched_hide_init();
 
     ksu_supercalls_init();
     ksu_app_profile_init();
@@ -247,6 +251,8 @@ void __exit kernelsu_exit(void)
     ksu_allowlist_exit();
 
     // ---- 新增：隐藏特性清理（逆序）----
+    ksu_task_setsched_hide_exit();
+    ksu_sepolicy_rules_exit();
     ksu_avc_silent_exit();
     ksu_hide_proc_modules_exit();
     ksu_hide_kallsyms_exit();

@@ -9,8 +9,10 @@ const val FEATURE_SU_COMPAT_PATH_STATX = "su_compat_path_statx"
 const val FEATURE_SU_COMPAT_PATH_FACCESSAT = "su_compat_path_faccessat"
 const val FEATURE_SU_COMPAT_PATH_FACCESSAT2 = "su_compat_path_faccessat2"
 const val FEATURE_SU_COMPAT_PATH_NEWFSTATAT = "su_compat_path_newfstatat"
+const val FEATURE_TASK_SETSCHED_HIDE = "task_setsched_hide"
+const val FEATURE_SEPOLICY_RULES = "sepolicy_rules"
 
-/** 单个 syscall 入口的开关状态：feature 状态 + 当前是否开启。 */
+/** 单个 feature 的开关状态：feature 状态 + 当前是否开启（syscall 入口与内核特性共用）。 */
 @Immutable
 data class PathEntranceState(
     val status: String = "",
@@ -78,6 +80,12 @@ data class SettingsUiState(
     val hideKallsymsStatus: String = "",
     val isHideKallsymsEnabled: Boolean = false,
 
+    // Task Scheduler Hide（窄路隐藏：sched_setscheduler + getprocattr）
+    val taskSchedHide: PathEntranceState = PathEntranceState(),
+
+    // Sepolicy Rules（外置允许清单 /data/adb/ksu/sepolicy.rules）
+    val sepolicyRules: PathEntranceState = PathEntranceState(),
+
     val isLateLoadMode: Boolean = false,
 
     // Auto Jailbreak
@@ -103,6 +111,8 @@ data class SettingsScreenActions(
     val onSetAdbRootEnabled: (Boolean) -> Unit,
     val onSetShellSuAdbOnlyEnabled: (Boolean) -> Unit,
     val onSetHideKallsymsEnabled: (Boolean) -> Unit,
+    val onSetTaskSchedHideEnabled: (Boolean) -> Unit,
+    val onSetSepolicyRulesEnabled: (Boolean) -> Unit,
     val onSetDefaultUmountModules: (Boolean) -> Unit,
     val onSetEnableWebDebugging: (Boolean) -> Unit,
     val onSetAutoJailbreak: (Boolean) -> Unit,

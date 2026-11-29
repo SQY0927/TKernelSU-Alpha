@@ -114,6 +114,12 @@ pub fn run(package_name: &String, kmi: Option<String>, allow_shell: bool) -> Res
         warn!("init features failed: {e}");
     }
 
+    // 迟载入时内核不会再触发 post-fs-data，这两步必须在这里补上：
+    // 固定路径允许清单默认开启时的应用，以及 AVC 日志的清空与抓取。
+    crate::feature::apply_sepolicy_rules_default_if_enabled();
+    crate::avclog::prepare_boot_log();
+    crate::avclog::ensure_avclogd_running();
+
     // 8. Execute late-load stage scripts with a shared boot deadline
     let wait = ScriptWait::Until(Instant::now() + defs::BOOT_STAGE_TIMEOUT);
     init_event::run_stage("late-load", wait);

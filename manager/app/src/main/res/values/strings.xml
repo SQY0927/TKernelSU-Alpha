@@ -286,6 +286,10 @@
     <string name="settings_shell_su_adb_only_summary">Extra check when Shell is granted root: only processes spawned by adbd or a TKernelSU root process (e.g. an ADB module) can use it, preventing apps that obtain shell privileges from escalating to root</string>
     <string name="settings_hide_kallsyms">Hide kallsyms</string>
     <string name="settings_hide_kallsyms_summary">Drop kernel symbol lines containing TKernelSU markers from /proc/kallsyms for app UIDs</string>
+    <string name="settings_task_setsched_hide">Hide task scheduler access</string>
+    <string name="settings_task_setsched_hide_summary">Hide ksu-domain tasks and labels from apps that cannot see other processes, replying as if they do not exist</string>
+    <string name="settings_sepolicy_rules">External sepolicy rules</string>
+    <string name="settings_sepolicy_rules_summary">Apply supplemental allow rules from /data/adb/ksu/sepolicy.rules at boot; a template is generated when the file is missing</string>
     <string name="menu_sort">Sort</string>
     <string name="sort_by_name">Application name</string>
     <string name="sort_by_package_name">Package name</string>

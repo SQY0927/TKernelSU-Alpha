@@ -261,6 +261,10 @@
     <string name="settings_shell_su_adb_only_summary">授权 Shell 后的额外检查：仅由 adbd 或 TKernelSU Root 进程（如 ADB 模块）启动的 shell 进程可获取 Root，防止应用提权到 shell 后进一步获取 Root</string>
     <string name="settings_hide_kallsyms">隐藏 kallsyms</string>
     <string name="settings_hide_kallsyms_summary">对应用 UID 屏蔽 /proc/kallsyms 中带 TKernelSU 特征的内核符号行</string>
+    <string name="settings_task_setsched_hide">隐藏任务调度访问</string>
+    <string name="settings_task_setsched_hide_summary">对看不见其他进程的应用隐藏 ksu 域的调度与标签访问，按对象返回无此进程或无此文件</string>
+    <string name="settings_sepolicy_rules">外置 SELinux 规则</string>
+    <string name="settings_sepolicy_rules_summary">开机应用 /data/adb/ksu/sepolicy.rules 中的补充 allow 规则，文件不存在时自动生成模板</string>
     <string name="settings_selinux_hide">隐藏 SELinux 修改</string>
     <string name="settings_selinux_hide_summary">阻止应用检测 SELinux 修改</string>
     <string name="settings_selinux_hide_reboot_required">重启生效</string>
