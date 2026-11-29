@@ -23,7 +23,7 @@
  * - task_setscheduler（进程类）：目标是 ksu 域进程，且来源是“看不见别家
  *   进程”的普通第三方应用时，返回 -ESRCH（无此进程），不进入 SELinux
  *   判定，因此不产生 AVC。
- * - getprocattr（文件类）：读 /proc/<pid>/attr/* 这组标签文件（进程标签、
+ * - getprocattr（文件类）：读 /proc/<pid>/attr/ 这组标签文件（进程标签、
  *   带标签的进程列表 ps -Z 背后的读取）时，目标同样是 ksu 域进程，来源
  *   同样看不见别家进程，就返回 -ENOENT（无此文件），不进判定、不产生 AVC。
  *   只有参数本身非法时才回 -EINVAL。
