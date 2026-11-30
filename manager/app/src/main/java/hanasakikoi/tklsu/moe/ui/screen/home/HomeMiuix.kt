@@ -191,11 +191,8 @@ private fun StatusCard(
                         append(" [${stringResource(id = R.string.jailbreak_mode)}]")
                     }
                 }
-                val workingMode = when (state.lkmMode) {
-                    null -> null
-                    true -> "LKM"
-                    else -> "GKI"
-                }
+                // Alpha only ships the temporary-root (jailbreak) route, so the label is fixed.
+                val workingMode = stringResource(R.string.home_jailbreak)
                 val workingText = "${stringResource(id = R.string.home_working)}$workingState"
 
                 Row(
@@ -232,7 +229,7 @@ private fun StatusCard(
                                     contentDescription = null
                                 )
                             }
-                            if (workingMode != null) {
+                            if (workingMode.isNotEmpty()) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()

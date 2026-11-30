@@ -163,13 +163,8 @@ private fun StatusCard(
             notInstalled -> stringResource(R.string.home_not_installed_summary)
             else -> stringResource(R.string.home_unsupported_reason)
         }
-        val workingMode = if (ksuActive) {
-            when (state.lkmMode) {
-                null -> ""
-                true -> "LKM"
-                else -> "GKI"
-            }
-        } else ""
+        // Alpha only ships the temporary-root (jailbreak) route, so the label is fixed.
+        val workingMode = if (ksuActive) stringResource(R.string.home_jailbreak) else ""
 
         val statusTrailing: (@Composable () -> Unit)? = if (ksuActive && workingMode.isNotEmpty()) {
             {

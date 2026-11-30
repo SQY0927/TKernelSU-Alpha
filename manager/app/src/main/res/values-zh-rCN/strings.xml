@@ -345,4 +345,8 @@
     <string name="settings_uninstall_permanent_message">彻底卸载 TKernelSU（包括 Root 授权和所有模块）。</string>
     <string name="settings_uninstall_temporary">暂时性卸载</string>
     <string name="settings_uninstall_temporary_message">暂时卸载 TKernelSU，将在下次重启时恢复。</string>
+    <string name="sulog_filter_root_execve">Root execve</string>
+    <string name="sulog_filter_sucompat">传统 SU</string>
+    <string name="sulog_filter_ioctl_grant_root">授权 Root</string>
+    <string name="sulog_filter_daemon_restart">守护进程重启</string>
 </resources>
