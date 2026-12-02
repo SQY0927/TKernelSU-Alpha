@@ -4,23 +4,12 @@
 #include "linux/err.h"
 #include "linux/errno.h"
 #include "linux/kernel.h"
-#include "linux/rcupdate.h"
 #include "linux/sched.h"
 #include "linux/string.h"
 #include "objsec.h"
-#include <security.h>
 #include "linux/version.h"
 #include "klog.h" // IWYU pragma: keep
 #include "ksu.h"
-
-/*
- * SID 快速缓存开关。默认开启；编译为 0 时不保存任何 SID 缓存，相关判定
- * 退回按上下文类型字符串比较（功能正确，只是更慢）。RCU/原子路径上的
- * 祖先闭包判定无法做 secctx 转换，关闭缓存时只能按“未缓存”处理。
- */
-#ifndef KSU_SELINUX_SID_CACHE
-#define KSU_SELINUX_SID_CACHE 1
-#endif
 
 /*
  * Cached SID values for frequently checked contexts.
@@ -35,7 +24,7 @@
  * does not cause a functional failure.
  */
 static u32 cached_su_sid __read_mostly = 0;
-static u32 cached_root_su_sid __read_mostly __maybe_unused = 0;
+static u32 cached_root_su_sid __read_mostly = 0;
 static u32 cached_zygote_sid __read_mostly = 0;
 static u32 cached_init_sid __read_mostly = 0;
 static u32 cached_adbd_sid __read_mostly = 0;
@@ -44,38 +33,16 @@ static u32 cached_adbd_sid __read_mostly = 0;
  * 已知上下文的 SID 缓存；未知变体在 is_task_hidden_domain() 里按类型前缀
  * "zygisk" 兜底。
  */
-static const char *const hidden_daemon_contexts[] __maybe_unused = {
+static const char *const hidden_daemon_contexts[] = {
     "u:r:zygisk:s0",
     "u:r:zygiskd:s0",
     "u:r:zygisk_64:s0",
     "u:r:zygisk32:s0",
     "u:r:zygisk64:s0",
 };
-static u32 cached_hidden_daemon_sids[ARRAY_SIZE(hidden_daemon_contexts)] __read_mostly __maybe_unused;
+static u32 cached_hidden_daemon_sids[ARRAY_SIZE(hidden_daemon_contexts)] __read_mostly;
 u32 ksu_file_sid __read_mostly = 0;
 static atomic_t ksu_selinux_policy_generation = ATOMIC_INIT(0);
-
-#if KSU_SELINUX_SID_CACHE
-/*
- * 建立缓存时的 live policy 指针。非 KSU 发起的 load_policy 会替换
- * selinux_state.policy，SID 编号随之改变；在缓存重建完成前必须视为失效，
- * 否则旧的 cached_su_sid 可能恰好等于某个普通 App 的新 SID，被误判成 ksu
- * 域（例如 setprocattr 硬拦截返回 -EINVAL，导致 App 启动失败）。
- */
-static struct selinux_policy *cached_policy_ptr __read_mostly;
-
-/*
- * 纯指针比较，不解引用，可在 RCU/原子上下文使用。
- * 只有“缓存指针 == 当前 live policy”时才允许信任各 cached_*_sid。
- */
-static bool sid_cache_policy_current(void)
-{
-    struct selinux_policy *policy = rcu_dereference_raw(selinux_state.policy);
-    struct selinux_policy *cached = smp_load_acquire(&cached_policy_ptr);
-
-    return cached && policy && cached == policy;
-}
-#endif
 
 /*
  * 前缀兜底命中的“未知 zygisk 变体”域：首次见到时记下 SID，之后祖先闭包
@@ -85,7 +52,7 @@ static bool sid_cache_policy_current(void)
 #define KSU_HIDDEN_SID_DYNAMIC_MAX 16
 static atomic64_t cached_dynamic_hidden_sids[KSU_HIDDEN_SID_DYNAMIC_MAX];
 
-static bool __maybe_unused hidden_sid_dynamic_cached(u32 sid, u32 generation)
+static bool hidden_sid_dynamic_cached(u32 sid, u32 generation)
 {
     int i;
 
@@ -224,12 +191,8 @@ static void __security_release_secctx(struct lsm_context *cp)
  */
 static void cache_sid_values(void)
 {
-#if KSU_SELINUX_SID_CACHE
     int err;
     int i;
-
-    /* 先声明缓存失效，全部 SID 就绪后再发布 policy 指针（release 语义）。 */
-    smp_store_release(&cached_policy_ptr, NULL);
 
     err = security_secctx_to_secid(KERNEL_SU_CONTEXT, strlen(KERNEL_SU_CONTEXT), &cached_su_sid);
     if (err) {
@@ -291,11 +254,6 @@ static void cache_sid_values(void)
                     cached_hidden_daemon_sids[i]);
         }
     }
-
-    smp_store_release(&cached_policy_ptr, rcu_dereference_raw(selinux_state.policy));
-#else
-    /* 缓存关闭：不做任何缓存，判定走按上下文类型字符串比较。 */
-#endif
 }
 
 void cache_sid(void)
@@ -312,10 +270,8 @@ void cache_sid(void)
  */
 void ksu_sid_cache_invalidate(void)
 {
-#if KSU_SELINUX_SID_CACHE
     int i;
 
-    smp_store_release(&cached_policy_ptr, NULL);
     WRITE_ONCE(cached_su_sid, 0);
     WRITE_ONCE(cached_root_su_sid, 0);
     WRITE_ONCE(cached_zygote_sid, 0);
@@ -324,7 +280,6 @@ void ksu_sid_cache_invalidate(void)
     WRITE_ONCE(ksu_file_sid, 0);
     for (i = 0; i < ARRAY_SIZE(cached_hidden_daemon_sids); i++)
         WRITE_ONCE(cached_hidden_daemon_sids[i], 0);
-#endif
 }
 
 void ksu_sid_cache_refresh(void)
@@ -332,75 +287,38 @@ void ksu_sid_cache_refresh(void)
     cache_sid_values();
 }
 
-static bool sid_context_type_matches(const char *context, size_t len, const char *name, bool prefix);
-
-#if !KSU_SELINUX_SID_CACHE
-/*
- * 缓存关闭时的慢速等价实现：把 SID 转成上下文再比较类型字段。
- * 仅用于进程上下文的判定；RCU/原子路径不会走到这里（见各调用点的守卫）。
- */
-static bool sid_matches_context_type(u32 sid, const char *name)
-{
-    struct lsm_context ctx;
-    bool result;
-
-    if (!sid || !name)
-        return false;
-    if (__security_secid_to_secctx(sid, &ctx))
-        return false;
-    result = sid_context_type_matches(ctx.context, ctx.len, name, false);
-    __security_release_secctx(&ctx);
-    return result;
-}
-#endif
-
 /*
  * Fast path: compare task's SID directly against cached value.
  * Falls back to string comparison if cache is not initialized.
  */
 static bool is_sid_match(const struct cred *cred, u32 cached_sid, const char *fallback_context)
 {
+    u32 sid;
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
     const struct task_security_struct *tsec;
 #else
     const struct cred_security_struct *tsec;
 #endif
 
-    if (!cred)
-        return false;
-#if KSU_SELINUX_SID_CACHE
     /*
      * 缓存-only：该函数会被 task_kill 等 RCU 路径间接调用，绝不能在这里
      * 做 secctx 转换/分配。缓存未就绪时视为“不匹配”。
      */
     (void)fallback_context;
-    if (!sid_cache_policy_current())
+    if (!cred)
         return false;
     tsec = selinux_cred(cred);
     if (!tsec)
         return false;
-    return cached_sid != 0 && tsec->sid == cached_sid;
-#else
-    (void)cached_sid;
-    tsec = selinux_cred(cred);
-    if (!tsec)
-        return false;
-    return sid_matches_context_type(tsec->sid, fallback_context);
-#endif
+
+    sid = tsec->sid;
+    return cached_sid != 0 && sid == cached_sid;
 }
 
 bool is_sid_ksu(u32 sid)
 {
-    /*
-     * 缓存-only：inode/task 判定路径上不允许做 secctx 转换或分配。
-     * 策略替换后旧 SID 可能碰撞到普通 App，必须先校验缓存仍对应当前
-     * live policy，否则 fail-open（由调用方走字符串兜底）。
-     */
-#if KSU_SELINUX_SID_CACHE
-    return sid != 0 && sid_cache_policy_current() && cached_su_sid != 0 && sid == cached_su_sid;
-#else
-    return sid != 0 && sid_matches_context_type(sid, KERNEL_SU_DOMAIN);
-#endif
+    /* 缓存-only：inode/task 判定路径上不允许做 secctx 转换或分配。 */
+    return sid != 0 && cached_su_sid != 0 && sid == cached_su_sid;
 }
 
 /*
@@ -469,45 +387,6 @@ bool is_sid_ksu_type(u32 sid)
     return result;
 }
 
-/*
- * 目标 SID 是否属于 ksu / su / 隐藏守护域。
- *
- * setprocattr 硬拦截专用：命中时必须直接 -EINVAL，绝不能回落原生实现。
- * 因为 KSU 策略对所有 domain 放行了 ksu 域，回落原生等于把提权入口交出去。
- * 这里先做无分配的缓存比较，未命中再按上下文类型字符串判定（进程上下文）。
- */
-bool is_sid_hidden_type(u32 sid)
-{
-    struct lsm_context ctx;
-    bool result;
-#if KSU_SELINUX_SID_CACHE
-    int i;
-
-    if (!sid)
-        return false;
-    if (sid_cache_policy_current()) {
-        if (cached_su_sid && sid == cached_su_sid)
-            return true;
-        if (cached_root_su_sid && sid == cached_root_su_sid)
-            return true;
-        for (i = 0; i < ARRAY_SIZE(cached_hidden_daemon_sids); i++) {
-            if (cached_hidden_daemon_sids[i] && sid == cached_hidden_daemon_sids[i])
-                return true;
-        }
-    }
-#else
-    if (!sid)
-        return false;
-#endif
-    if (__security_secid_to_secctx(sid, &ctx))
-        return false;
-    result = sid_context_type_matches(ctx.context, ctx.len, KERNEL_SU_DOMAIN, false) ||
-             sid_context_type_matches(ctx.context, ctx.len, KERNEL_SU_SU_DOMAIN, false) ||
-             sid_context_type_matches(ctx.context, ctx.len, "zygisk", true);
-    __security_release_secctx(&ctx);
-    return result;
-}
-
 bool is_task_ksu_type(const struct cred *cred)
 {
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
@@ -566,18 +445,10 @@ bool is_task_su_domain(const struct cred *cred)
     const struct cred_security_struct *tsec;
 #endif
 
-    if (!cred)
+    if (!cred || !cached_root_su_sid)
         return false;
     tsec = selinux_cred(cred);
-    if (!tsec)
-        return false;
-#if KSU_SELINUX_SID_CACHE
-    if (!cached_root_su_sid || !sid_cache_policy_current())
-        return false;
-    return tsec->sid == cached_root_su_sid;
-#else
-    return sid_matches_context_type(tsec->sid, KERNEL_SU_SU_CONTEXT);
-#endif
+    return tsec && tsec->sid == cached_root_su_sid;
 }
 
 bool is_task_ksu_or_su_domain(const struct cred *cred)
@@ -602,7 +473,6 @@ bool is_task_su_daemon(const struct cred *cred)
  */
 bool is_task_hidden_domain_cached(const struct cred *cred)
 {
-#if KSU_SELINUX_SID_CACHE
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
     const struct task_security_struct *tsec;
 #else
@@ -612,8 +482,6 @@ bool is_task_hidden_domain_cached(const struct cred *cred)
     int i;
 
     if (!cred)
-        return false;
-    if (!sid_cache_policy_current())
         return false;
     tsec = selinux_cred(cred);
     if (!tsec)
@@ -626,11 +494,6 @@ bool is_task_hidden_domain_cached(const struct cred *cred)
             return true;
     }
     return hidden_sid_dynamic_cached(sid, ksu_selinux_current_policy_generation());
-#else
-    (void)cred;
-    /* 缓存关闭：RCU/原子路径不允许 secctx 转换，按未缓存处理。 */
-    return false;
-#endif
 }
 
 /*
