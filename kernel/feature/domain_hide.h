@@ -40,6 +40,9 @@ int ksu_domain_hide_prepare_getdents(unsigned int fd, size_t size, void **scratc
 long ksu_domain_hide_filter_getdents(unsigned int fd, void __user *dirp, long ret,
                                      enum ksu_getdents_format format, void *scratch);
 
+/* 类别开关/规则重载后调用：作废 inode “不隐藏”缓存。 */
+void domain_hide_flush_inode_cache(void);
+
 void __init ksu_domain_hide_init(void);
 void __exit ksu_domain_hide_exit(void);
 

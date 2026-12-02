@@ -32,6 +32,7 @@
 #include <linux/types.h>
 #include <linux/workqueue.h>
 
+#include "feature/domain_hide.h"
 #include "feature/hide_policy.h"
 #include "manager/manager_identity.h"
 #include "policy/feature.h"
@@ -679,6 +680,8 @@ bool ksu_hide_should_hide(enum ksu_hide_cat cat, const char *obj, const char *op
 
 void ksu_hide_on_post_fs_data(void)
 {
+    /* 模块挂载会新增 inode 别名，旧的“未隐藏”缓存必须作废。 */
+    domain_hide_flush_inode_cache();
     ksu_hide_reload_rules();
     ksu_hide_reset_audit();
 }

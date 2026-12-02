@@ -457,7 +457,19 @@ bool is_task_ksu_or_su_domain(const struct cred *cred)
 }
 
 /*
+ * su 域常驻守护进程：只有 uid==0 才按隐藏目标处理。
+ * 普通应用即使运行期继承了 su 标签（迟载入/越狱流程），也不能被当成隐藏域，
+ * 否则 App 启动阶段读取 /proc/self/attr/current 会被误挡。
+ */
+bool is_task_su_daemon(const struct cred *cred)
+{
+    return cred && cred->uid.val == 0 && is_task_su_domain(cred);
+}
+
+/*
  * 仅使用已缓存 SID 的快速判定，可安全用于 RCU 临界区或祖先遍历。
+ * 注意：这里不包含 u:r:su:s0，su 守护进程只在其作为“被访问目标”时单独判定，
+ * 避免带 su 标签的 zygote 通过祖先闭包把所有 App 一起判成隐藏域。
  */
 bool is_task_hidden_domain_cached(const struct cred *cred)
 {
@@ -475,8 +487,7 @@ bool is_task_hidden_domain_cached(const struct cred *cred)
     if (!tsec)
         return false;
     sid = tsec->sid;
-    if ((cached_su_sid && sid == cached_su_sid) ||
-        (cached_root_su_sid && sid == cached_root_su_sid))
+    if (cached_su_sid && sid == cached_su_sid)
         return true;
     for (i = 0; i < ARRAY_SIZE(cached_hidden_daemon_sids); i++) {
         if (cached_hidden_daemon_sids[i] && sid == cached_hidden_daemon_sids[i])

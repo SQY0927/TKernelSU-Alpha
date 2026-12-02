@@ -1,4 +1,5 @@
 #include "feature/selinux_hide.h"
+#include "feature/domain_hide.h"
 #include "feature/hide_policy.h"
 #include <linux/err.h>
 #include <linux/fs.h>
@@ -66,6 +67,8 @@ void on_module_mounted(void)
 {
     pr_info("on_module_mounted!\n");
     ksu_module_mounted = true;
+    /* 模块挂载新增 inode 别名，作废旧的“未隐藏”解析缓存。 */
+    domain_hide_flush_inode_cache();
 }
 
 void on_boot_completed(void)

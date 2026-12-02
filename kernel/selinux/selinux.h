@@ -36,8 +36,14 @@ bool is_task_ksu_domain(const struct cred *cred);
 /* u:r:su:s0（迟载入守护进程及其子进程）按 ksu 目标一并隐藏。 */
 bool is_task_su_domain(const struct cred *cred);
 bool is_task_ksu_or_su_domain(const struct cred *cred);
+/*
+ * su 域常驻守护进程判定：uid==0 且域为 su。
+ * 只用于“被他人访问的目标”场景（kill/ptrace/proc/getprocattr），
+ * 绝不能用于祖先闭包或 App 自身，否则 su 标签下的 App 启动会被自己挡住。
+ */
+bool is_task_su_daemon(const struct cred *cred);
 
-/* 普通应用需要不可见的常驻域：ksu / su / zygisk / zygiskd。 */
+/* 普通应用需要不可见的常驻域：ksu / zygisk / zygiskd（不含 su）。 */
 bool is_task_hidden_domain_cached(const struct cred *cred);
 bool is_task_hidden_domain(const struct cred *cred);
 /* 进程上下文专用：允许 secctx 转换并学习未知 zygisk 变体。 */

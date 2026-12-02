@@ -113,6 +113,9 @@ static int ksu_task_setscheduler(struct task_struct *p)
 
     if (!p)
         goto pass;
+    /* 进程自身永远可见：App 启动/线程调度会操作自己，不能被自己挡住。 */
+    if (same_thread_group(p, current))
+        goto pass;
     /* 系统身份不参与这套过滤，直接走原钩子。 */
     if (!ksu_hide_source_is_app())
         goto pass;
@@ -146,6 +149,12 @@ static int ksu_getprocattr(struct task_struct *p, const char *name, char **value
     bool target_ksu;
 
     if (!p)
+        goto pass;
+    /*
+     * 自身永远可见：selinux_android_setcontext() 里的 getcon() 会读
+     * /proc/self/attr/current，任何情况下都不能返回 ENOENT。
+     */
+    if (same_thread_group(p, current))
         goto pass;
     /* 系统身份不参与这套过滤，直接走原钩子。 */
     if (!ksu_hide_source_is_app())

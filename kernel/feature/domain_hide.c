@@ -159,6 +159,26 @@ static bool task_self_hidden_cached(struct task_struct *p)
     return hidden;
 }
 
+/*
+ * su 域常驻守护进程（uid==0）。只用于“被他人访问的目标”判定，
+ * 不参与祖先闭包，也不能作用于 current 自身。
+ */
+static bool task_self_su_daemon(struct task_struct *p)
+{
+    const struct cred *cred;
+    bool su;
+
+    if (p->flags & PF_KTHREAD)
+        return false;
+
+    cred = get_task_cred(p);
+    if (!cred)
+        return false;
+    su = is_task_su_daemon(cred);
+    put_cred(cred);
+    return su;
+}
+
 static bool task_has_hidden_ancestor(struct task_struct *p)
 {
     struct task_struct *parent;
@@ -180,6 +200,15 @@ static bool task_has_hidden_ancestor(struct task_struct *p)
 
 static bool task_domain_hidden(struct task_struct *p)
 {
+    /*
+     * 进程自身永远可见：App 启动时 selinux_android_setcontext() 会读
+     * /proc/self/attr/current，若把自身判成隐藏域会直接导致所有 App 起不来。
+     * su 守护进程只在被其它来源访问时才按隐藏目标处理，且不进入祖先闭包。
+     */
+    if (same_thread_group(p, current))
+        return task_self_hidden(p);
+    if (task_self_su_daemon(p))
+        return true;
     if (task_self_hidden(p))
         return true;
     return task_has_hidden_ancestor(p);
@@ -362,16 +391,131 @@ static int domain_hide_task_kill(struct task_struct *p, struct kernel_siginfo *i
     return original(p, info, sig, cred);
 }
 
+/*
+ * inode_permission() 在 RCU 路径遍历（mask 含 MAY_NOT_BLOCK）下不能做别名
+ * 遍历/dput。这里缓存别名解析结果：首次 miss 返回 -ECHILD 让 VFS 退回
+ * ref-walk 做一次解析并写入缓存，之后 RCU 命中缓存直接给出结论，不再遍历。
+ *
+ * 缓存键用 (inode 指针, i_ino, i_sb, i_mode) 四重校验；类别开关与模块挂载
+ * 时整体清空，避免别名变化后沿用旧结论。
+ */
+#define KSU_INODE_CACHE_SIZE 1024
+enum ksu_inode_cache_state {
+    KSU_INODE_CACHE_NONE = 0,
+    KSU_INODE_CACHE_NOT_HIDDEN,
+    KSU_INODE_CACHE_HIDDEN,
+};
+
+struct ksu_inode_cache_entry {
+    struct inode *inode;
+    unsigned long ino;
+    struct super_block *sb;
+    umode_t mode;
+    u8 state;
+};
+
+static struct ksu_inode_cache_entry domain_hide_inode_cache[KSU_INODE_CACHE_SIZE];
+static DEFINE_SPINLOCK(domain_hide_inode_cache_lock);
+
+static unsigned int domain_hide_inode_cache_slot(struct inode *inode)
+{
+    return ((unsigned long)inode >> 4) & (KSU_INODE_CACHE_SIZE - 1);
+}
+
+static enum ksu_inode_cache_state domain_hide_inode_cache_lookup(struct inode *inode)
+{
+    struct ksu_inode_cache_entry *e;
+    unsigned long flags;
+    enum ksu_inode_cache_state state = KSU_INODE_CACHE_NONE;
+
+    spin_lock_irqsave(&domain_hide_inode_cache_lock, flags);
+    e = &domain_hide_inode_cache[domain_hide_inode_cache_slot(inode)];
+    if (e->state && e->inode == inode && e->ino == inode->i_ino &&
+        e->sb == inode->i_sb && e->mode == inode->i_mode)
+        state = (enum ksu_inode_cache_state)e->state;
+    spin_unlock_irqrestore(&domain_hide_inode_cache_lock, flags);
+    return state;
+}
+
+static void domain_hide_inode_cache_store(struct inode *inode,
+                                          enum ksu_inode_cache_state state)
+{
+    struct ksu_inode_cache_entry *e;
+    unsigned long flags;
+
+    spin_lock_irqsave(&domain_hide_inode_cache_lock, flags);
+    e = &domain_hide_inode_cache[domain_hide_inode_cache_slot(inode)];
+    e->inode = inode;
+    e->ino = inode->i_ino;
+    e->sb = inode->i_sb;
+    e->mode = inode->i_mode;
+    e->state = (u8)state;
+    spin_unlock_irqrestore(&domain_hide_inode_cache_lock, flags);
+}
+
+void domain_hide_flush_inode_cache(void)
+{
+    unsigned long flags;
+    unsigned int i;
+
+    spin_lock_irqsave(&domain_hide_inode_cache_lock, flags);
+    for (i = 0; i < ARRAY_SIZE(domain_hide_inode_cache); i++)
+        domain_hide_inode_cache[i].state = KSU_INODE_CACHE_NONE;
+    spin_unlock_irqrestore(&domain_hide_inode_cache_lock, flags);
+}
+
+/*
+ * 该 inode 是否可能需要别名解析才能判定隐藏。
+ * 普通应用（uid>=10000）对任意 inode 都可能通过别名命中隐藏对象；
+ * 非 App 来源已在调用方提前放行。具体结论交给 ref-walk 解析并缓存。
+ */
+static bool domain_hide_inode_may_hide_alias(struct inode *inode)
+{
+    if (!inode || !inode->i_sb)
+        return false;
+    return ksu_hide_source_is_app();
+}
+
 static int domain_hide_inode_permission(struct inode *inode, int mask)
 {
     domain_hide_inode_permission_fn original =
         (domain_hide_inode_permission_fn)domain_hide_inode_permission_hook.original;
+    enum ksu_inode_cache_state state;
 
-    if (proc_dir_is_hidden(inode) || inode_is_hidden(inode) ||
-        ksu_app_domain_hide_inode_hidden(inode))
+    if (!inode)
+        return original(inode, mask);
+    /* 系统身份 / 管理器 / root / ksu 域：所有隐藏判定恒为假，直接透传。 */
+    if (!ksu_hide_source_is_app())
+        return original(inode, mask);
+
+    /* 纯 SID 判定，无别名遍历，RCU 安全。 */
+    if (inode_is_hidden(inode))
         return -ENOENT;
+
+    state = domain_hide_inode_cache_lookup(inode);
+    if (state == KSU_INODE_CACHE_HIDDEN)
+        return -ENOENT;
+    if (state == KSU_INODE_CACHE_NOT_HIDDEN)
+        return original(inode, mask);
+
+    if (mask & MAY_NOT_BLOCK) {
+        /*
+         * RCU 路径遍历：禁止别名遍历/dput。需要解析才能判定时返回
+         * -ECHILD，让 VFS 退回 ref-walk 做一次解析并写入缓存。
+         */
+        if (!domain_hide_inode_may_hide_alias(inode))
+            return original(inode, mask);
+        return -ECHILD;
+    }
+
+    if (proc_dir_is_hidden(inode) || ksu_app_domain_hide_inode_hidden(inode)) {
+        domain_hide_inode_cache_store(inode, KSU_INODE_CACHE_HIDDEN);
+        return -ENOENT;
+    }
     if (selinuxfs_inode_is_hidden(inode))
         return -EACCES;
+
+    domain_hide_inode_cache_store(inode, KSU_INODE_CACHE_NOT_HIDDEN);
     return original(inode, mask);
 }
 
