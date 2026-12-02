@@ -1,5 +1,6 @@
 package hanasakikoi.tklsu.moe.ui.viewmodel
 
+import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +13,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import hanasakikoi.tklsu.moe.R
+import hanasakikoi.tklsu.moe.ksuApp
 import hanasakikoi.tklsu.moe.data.repository.SettingsRepository
 import hanasakikoi.tklsu.moe.data.repository.SettingsRepositoryImpl
 import hanasakikoi.tklsu.moe.ui.util.SulogEntry
@@ -76,10 +80,9 @@ class SulogViewModel(
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             runCatching {
                 val sulogStatus = repo.getSulogStatus()
-                val isSulogEnabled = if (sulogStatus == "forced") {
-                    repo.getSulogValue() == 1L
-                } else {
-                    repo.getSulogPersistValue() == 1L
+                val isSulogEnabled = when {
+                    sulogStatus == "forced" -> repo.getSulogValue() == 1L
+                    else -> repo.getSulogPersistValue() ?: (repo.getSulogValue() == 1L)
                 }
                 val files = listSulogFiles()
                 currentCoroutineContext().ensureActive()
@@ -128,8 +131,15 @@ class SulogViewModel(
         val preferredFilePath = _uiState.value.selectedFilePath
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            if (repo.setSulogEnabled(true)) {
-                repo.execKsudFeatureSave()
+            val applied = repo.setSulogEnabled(true)
+            if (!applied) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(ksuApp, R.string.settings_feature_write_failed, Toast.LENGTH_LONG).show()
+                }
+            } else if (!repo.execKsudFeatureSave()) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(ksuApp, R.string.settings_feature_save_failed, Toast.LENGTH_LONG).show()
+                }
             }
             refresh(preferredFilePath)
         }

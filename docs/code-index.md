@@ -42,15 +42,15 @@
 | 文件 | 职责 | 关键函数 |
 | --- | --- | --- |
 | `kernel/hook/syscall_hook_manager.c` | 注册所有 syscall 钩子、sys_enter tracepoint、kretprobe | `ksu_syscall_hook_manager_init`、`ksu_sys_enter_handler` |
-| `kernel/hook/syscall_event_bridge.c` | 每个 syscall 的桥接处理（sucompat、adb root、sulog） | `ksu_hook_execve`、`ksu_hook_execveat`、`ksu_hook_statx`、`ksu_hook_faccessat*`、`ksu_hook_newfstatat`、`ksu_hook_setresuid` |
-| `kernel/hook/arm64/syscall_hook.c` | 平台相关：dispatcher、sys_call_table 修补、注册表 | `ksu_syscall_dispatcher`、`ksu_register_syscall_hook`、`ksu_syscall_table_hook` |
-| `kernel/hook/riscv64/syscall_hook.c`、`hook/x86_64/syscall_hook.c` | 同上，其他架构 | 同 arm64 |
+| `kernel/hook/syscall_event_bridge.c` | 每个 syscall 的桥接处理（sucompat、adb root、sulog、应用域路径隐藏） | `ksu_hook_execve`、`ksu_hook_execveat`、`ksu_hook_statx`、`ksu_hook_faccessat*`、`ksu_hook_newfstatat`、`ksu_hook_setresuid` |
+| `kernel/hook/arm64/syscall_hook.c` | 平台相关：dispatcher、原生/compat syscall 表修补、注册表 | `ksu_syscall_dispatcher`、`ksu_register_syscall_hook`、`ksu_syscall_table_hook`、`ksu_compat_syscall_table_hook` |
+| `kernel/hook/riscv64/syscall_hook.c`、`hook/x86_64/syscall_hook.c` | RISC-V 仅原生表；x86_64 额外支持 IA32 compat 表 | 原生接口同 arm64；x86_64 另含 `ksu_compat_syscall_table_hook` |
 | `kernel/hook/tp_marker.c` | TIF_SYSCALL_TRACEPOINT 标记管理 | `ksu_mark_running_process_locked`、`ksu_tp_marker_*` |
 | `kernel/hook/setuid_hook.c` | setresuid 后的状态刷新 | `ksu_handle_setresuid` |
 | `kernel/hook/lsm_hook.c` | LSM 钩子 | LSM 回调 |
 | `kernel/hook/arm64/patch_memory.c` | 内核文本热修补 | `ksu_patch_text` |
 
-调用方向：`ksu_syscall_hook_manager_init()` → `ksu_register_syscall_hook()`（写 `syscall_hooks[]`）→ sys_enter tracepoint 命中后把 `syscallno` 改为 dispatcher → `ksu_syscall_dispatcher()` → `syscall_hooks[orig_nr]`（即 `syscall_event_bridge.c` 中各 `ksu_hook_*`）→ 业务处理或 `ksu_syscall_table[orig_nr](regs)` 回落原 syscall。
+调用方向：`ksu_syscall_hook_manager_init()` → `ksu_register_syscall_hook()`（写 `syscall_hooks[]`）→ sys_enter tracepoint 命中后把 `syscallno` 改为 dispatcher → `ksu_syscall_dispatcher()` → `syscall_hooks[orig_nr]`（即 `syscall_event_bridge.c` 中各 `ksu_hook_*`）→ 业务处理或 `ksu_syscall_table[orig_nr](regs)` 回落直接钩子/原 syscall。
 
 ## 3. feature 子系统
 
@@ -65,12 +65,25 @@
 | `kernel/feature/selinux_hide.c` | SELinux 结果隐藏 | `ksu_selinux_hide_*` |
 | `kernel/feature/hide_kallsyms.c` | /proc/kallsyms 隐藏 | 读取过滤 |
 | `kernel/feature/hide_proc_modules.c` | /proc/modules 过滤 | 读取过滤 |
-| `kernel/feature/hide_cmdline.c` | cmdline 隐藏 | 读取过滤 |
 | `kernel/feature/avc_silent.c` | AVC 日志静默/拦截 | `ksu_avc_silent_*` |
+| `kernel/feature/sepolicy_rules.c` | `sepolicy_rules` 开关；规则由 ksud 读取外置清单并在用户态应用，内核只保存开关 | `sepolicy_rules_feature_get`、`sepolicy_rules_feature_set` |
+| `kernel/feature/task_setsched_hide.c` | `task_setscheduler` / `getprocattr` LSM 隐藏；普通应用访问 ksu 域任务返回 `-ESRCH`/`-ENOENT`，复用 `domain_hide` 的隐藏判定 | `ksu_task_setscheduler`、`ksu_getprocattr`、`ksu_task_setsched_hide_init` |
+| `kernel/feature/domain_hide.c/.h` | 常开（位掩码已废弃，get 恒返回 ALL、set 写入无效）：挂 `task_kill`/`ptrace_access_check`/`inode_permission`/`inode_getattr`/`inode_setattr`/`file_permission`/`getxattr`/`listxattr`/`path_notify`，按 SID 与路径隐藏 ksu/su/zygisk 域任务及 proc inode；新增 set 侧探活（`sched_setaffinity`/`setpriority`/`ioprio_set`/`setpgid`，64 位 + compat）统一 ESRCH；`inode_is_hidden()` 增加 `ksu_file` 标签兜底（已授权 App 豁免）；`/proc/sched_debug` 路径隐藏 | `ksu_domain_hide_blocks_task`、`ksu_domain_hide_filter_getdents`、`ksu_domain_hide_get_aliases`、`ksu_domain_hide_init` |
+| `kernel/feature/app_domain_hide.c/.h` | 普通应用域路径隐藏：syscall 词法预检查（`/data/adb`、ksu 二进制、`/dev/kmsg`、`/sys/module`、`/sys/kernel/btf/<模块>`、`/proc/sched_debug`）、`file_open` 与 inode 全别名复核；readlink 目标检查并清除用户缓冲；原生及 compat getdents/getdents64 过滤 `adb` 项、ksu 域 PID、`/sys/module`、BTF 目录项；IA32 compat readdir 逐项过滤 | `ksu_app_domain_hide_blocks_path`、`ksu_app_domain_hide_inode_hidden`、`ksu_app_domain_hide_path_hidden`、`app_hide_getdents`、`app_hide_compat_readdir` |
+| `kernel/feature/hide_syms.c/.h` | 隐藏类特性共用的符号表：init 时**一次**批量解析 14 个内核符号（5.10/5.15 上避免多次全量 kallsyms 遍历），运行期零 kallsyms | `ksu_hide_syms_init`、`ksu_hide_symbols` |
+| `kernel/feature/mount_hide.c/.h` | `/proc/{mounts,mountinfo,mountstats}` 按读者过滤：替换三个 `.open`，在 `proc_mounts.show` 层丢弃含 `/data/adb`、`kernelsu`、`magisk`、`zygisk`、`/debug_ramdisk` 或挂载根在 `/data/adb` 的记录；三个文件同过滤 | `ksu_mount_hide_init`、`ksu_filter_show` |
+| `kernel/feature/maps_hide.c/.h` | `/proc/<pid>/maps`、`smaps` 记录级过滤：替换 `proc_pid_maps_op`/`proc_pid_smaps_op` 的 `show`，命中 `/data/adb`、`kernelsu`、`magisk`、`zygisk`、`shamiko` 的 vma 整条丢弃（仅 uid≥10000） | `ksu_maps_hide_init`、`ksu_filter_map_record` |
+| `kernel/feature/children_hide.c/.h` | `/proc/<pid>/task/<tid>/children` 过滤：替换 `children_seq_ops.show`，解析 pid，命中隐藏进程整条丢弃 | `ksu_children_hide_init`、`ksu_filter_children` |
+| `kernel/feature/readdir_hide.c/.h` | `/proc` 根目录 VFS 层枚举过滤：替换 `proc_root_operations.iterate_shared`，用每个任务一个槽位的 trampoline 把 `dir_context->actor` 换成过滤版；覆盖 io_uring `GETDENTS`，并隐藏 `sched_debug` 目录项 | `ksu_readdir_hide_init`、`ksu_root_iterate`、`ksu_root_actor` |
+| `kernel/feature/locks_hide.c/.h` | `/proc/locks` 过滤：替换 `locks_seq_operations.show`，解析持有者 pid（dev/ino 前一个纯数字 token），命中隐藏进程整条丢弃 | `ksu_locks_hide_init`、`ksu_lock_line_hidden` |
+| `kernel/feature/uts_spoof.c/.h` | 从 `init_uts_ns.name.release/version` 原地删除 `kernelsu`/`ksu` 标记（含大小写与重复分隔符），覆盖 `/proc/version`、`/proc/sys/kernel/{osrelease,version}`、`uname(2)` | `ksu_uts_spoof_init`、`ksu_scrub_markers` |
+| `kernel/feature/cmdline_spoof.c/.h` | late-load 下等长改写 `/proc/cmdline` 与 `/proc/bootconfig` 里的解锁键值（`verifiedbootstate`/`vbmeta.device_state`/`flash.locked` 等）；early 模式跳过以不影响 init | `ksu_cmdline_spoof_init`、`ksu_spoof_cmdline`、`ksu_spoof_bootconfig` |
+| `kernel/selinux/selinux.c` | 提供域隐藏所需的 SID/inode 辅助判定：ksu/su/zygisk 隐藏域、策略代际、`ksu_file` SID，命中未知 zygisk 变体时动态登记 SID（祖先闭包用） | `is_task_hidden_domain`、`ksu_inode_is_ksu`、`ksu_inode_is_ksu_file`、`is_sid_ksu` |
+| `userspace/ksud/src/domain_hide.rs` | `domain-hide` 子命令；严格解析普通应用域 → ksu 的 dontaudit 规则，生成模板并在用户态应用（不授予权限） | `apply_default`、`apply_file`、`bootstrap_default`、`disable` |
+| `manager/.../ui/screen/settings/SettingsEntries.kt`、`ui/viewmodel/SettingsViewModel.kt` | “隐藏 ksu 域”开关映射 `FEATURE_DOMAIN_HIDE = "domain_hide"`；开启写入位掩码 7，关闭写入 0，并保存特性配置 | `setDomainHideEnabled` |
 | `kernel/feature/kernel_umount.c` | 模块自动卸载 | umount 回调 |
 | `kernel/feature/module_blacklist.c` | 模块黑名单 | 黑名单匹配 |
 | `kernel/feature/sulog.c` | sulog 事件内核侧 | `ksu_sulog_*` |
-| `kernel/feature/spoof_uname.c` | uname 伪装 | uname 替换 |
 | `userspace/ksud/src/feature_id.rs` | FeatureId 枚举、名称/描述、名字↔id | `FeatureId::ALL`、`parse_feature_id` |
 | `userspace/ksud/src/feature.rs` | ksud `feature get/set/check/list/save` 实现 | `check_feature`、`set_feature`、`save_config`、`init_features` |
 
@@ -128,7 +141,7 @@
 | `manager/.../ui/screen/settings/SettingsUiState.kt` | UI 状态与 actions 结构 | `SettingsUiState`、`SettingsScreenActions`、`FEATURE_*` 常量 |
 | `manager/.../ui/viewmodel/SettingsViewModel.kt` | 设置页状态加载与写入 | `refresh`、`setSuCompatEnabled`、`setPathEntrance`、`setSelinuxHideEnabled` |
 | `manager/.../data/repository/SettingsRepository.kt` | 设置仓库接口 | 全部 get/set |
-| `manager/.../data/repository/SettingsRepositoryImpl.kt` | prefs + ksud + Natives 实现 | `applyFeatureToggle`、`getFeature*` |
+| `manager/.../data/repository/SettingsRepositoryImpl.kt` | prefs + ksud + Natives 实现 | `applyFeatureValue`、`getFeature*` |
 
 ## 8. 工作流与脚本
 
@@ -166,10 +179,17 @@
 | `userspace/ksud/src/utils.rs` | `uninstall` 不再恢复/刷写 boot 镜像 |
 | `manager/.../ui/screen/settings/*.kt` | 设置拆子分页、两套 UI 共用条目、首进说明弹窗、四个路径开关 |
 | `manager/.../ui/viewmodel/SettingsViewModel.kt` | 新增四个路径开关的状态加载与写入 |
-| `manager/.../data/repository/SettingsRepository*.kt` | 新增 `queryFeature*`/`applyFeatureToggle` 等接口 |
+| `manager/.../data/repository/SettingsRepository*.kt` | 新增 `queryFeature*`/`applyFeatureValue` 等接口 |
 | `.github/workflows/build-manager.yml` | 移除注入资产下载与 `build-injection` 调用 |
 | 其余工作流 | 触发方式统一为 `workflow_dispatch`（被调用者保留 `workflow_call`） |
 | `manager/.../res/values/strings.xml`、`values-zh-rCN/strings.xml` | 新增 `feature_status_error_summary`（特性状态读取失败的提示） |
+| `kernel/feature/domain_hide.c/.h` | 常开（位掩码已废弃，get 恒返回 ALL、set 写入无效）：按 SID/路径隐藏 ksu/su/zygisk 域任务的 kill、ptrace、proc inode 与文件访问；set 侧探活（`sched_setaffinity`/`setpriority`/`ioprio_set`/`setpgid`，含 32 位 compat）统一 ESRCH；`ksu_file` 标签兜底；`/proc/sched_debug` 路径隐藏 |
+| `kernel/feature/{hide_syms,mount_hide,maps_hide,children_hide,readdir_hide,locks_hide,uts_spoof,cmdline_spoof}.c/.h` | 新增一组常开隐藏模块：符号批量解析、mount 三件套、maps/smaps、children、VFS 层 `/proc` 枚举（覆盖 io_uring）、`/proc/locks`、utsname 与 cmdline/bootconfig |
+| `kernel/feature/app_domain_hide.c/.h` | 补齐 compat readlink/readlinkat、IA32 compat readdir；readlink 隐藏时清除用户缓冲并改用堆缓冲；桥接层重复校验路径，避免 dispatcher 绕过直接钩子 |
+| `kernel/hook/syscall_event_bridge.c` | execve/execveat/statx/faccessat/faccessat2/newfstatat 在 dispatcher 路径先执行应用域路径隐藏检查 |
+| `kernel/hook/syscall_hook.h`、`hook/{arm64,x86_64,riscv64}/syscall_hook.c` | compat 编号上限提高到 512；原生 unhook 改为恢复成功才移除记录；直接 hook 记录容量提高到 32 |
+| `userspace/ksud/src/domain_hide.rs` | 新增严格 dontaudit 规则文件解析、模板生成、应用与 `domain-hide` 子命令 |
+| `manager/.../ui/screen/settings/*.kt`、`ui/viewmodel/SettingsViewModel.kt` | 新增“隐藏 ksu 域”设置项；写入值仅作兼容，内核侧恒开、不再生效 |
 | `docs/code-index.md` | 本文件 |
 
 ## 10. 任务 → 文件对照
@@ -184,3 +204,4 @@
 | 设置页结构与弹窗 | `manager/.../SettingsScreen.kt`、`SettingsEntries.kt`、`SettingsMaterial.kt`、`SettingsMiuix.kt` |
 | 设置项读写与落盘 | `manager/.../SettingsViewModel.kt`、`SettingsRepository.kt`、`SettingsRepositoryImpl.kt`、`userspace/ksud/src/feature.rs` |
 | boot 信息探测 | `userspace/ksud/src/boot_patch.rs`、`manager/.../KsuCli.kt` |
+| 隐藏 ksu 域 / PID / 挂载 / maps / 版本串 | `kernel/feature/{domain_hide,app_domain_hide,task_setsched_hide,hide_syms,mount_hide,maps_hide,children_hide,readdir_hide,locks_hide,uts_spoof,cmdline_spoof}.c`、`kernel/selinux/selinux.c`、`kernel/core/init.c` |

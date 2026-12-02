@@ -656,8 +656,12 @@ static DECLARE_WORK(stop_fstat_work, stop_fstat_hook_deferred);
 
 static void stop_fstat_hook_deferred(struct work_struct *work)
 {
-    ksu_syscall_table_unhook(__NR_fstat);
-    pr_info("ksud: __NR_fstat unhooked after rc size fixup\n");
+    int ret = ksu_syscall_table_unhook(__NR_fstat);
+
+    if (ret)
+        pr_err("ksud: failed to unhook __NR_fstat: %d\n", ret);
+    else
+        pr_info("ksud: __NR_fstat unhooked after rc size fixup\n");
 }
 
 /*
@@ -744,9 +748,15 @@ static void do_stop_input_hook(struct work_struct *work)
 
 static void stop_init_rc_hook_deferred(struct work_struct *work)
 {
-    ksu_syscall_table_unhook(__NR_read);
-    ksu_syscall_table_unhook(__NR_fstat);
-    pr_info("unregister init_rc syscall hook\n");
+    int read_ret = ksu_syscall_table_unhook(__NR_read);
+    int fstat_ret = ksu_syscall_table_unhook(__NR_fstat);
+
+    if (read_ret)
+        pr_err("ksud: failed to unhook __NR_read: %d\n", read_ret);
+    if (fstat_ret)
+        pr_err("ksud: failed to unhook __NR_fstat: %d\n", fstat_ret);
+    if (!read_ret && !fstat_ret)
+        pr_info("unregister init_rc syscall hook\n");
 }
 
 static DECLARE_WORK(stop_init_rc_work, stop_init_rc_hook_deferred);

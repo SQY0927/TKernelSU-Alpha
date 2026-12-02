@@ -7,8 +7,11 @@
 
 #define KERNEL_SU_DOMAIN "ksu"
 #define KERNEL_SU_FILE "ksu_file"
+/* 迟载入/avclogd 等常驻进程从 adb root shell 启动，停在 u:r:su:s0。 */
+#define KERNEL_SU_SU_DOMAIN "su"
 
 #define KERNEL_SU_CONTEXT "u:r:" KERNEL_SU_DOMAIN ":s0"
+#define KERNEL_SU_SU_CONTEXT "u:r:" KERNEL_SU_SU_DOMAIN ":s0"
 #define KSU_FILE_CONTEXT "u:object_r:" KERNEL_SU_FILE ":s0"
 #define ZYGOTE_CONTEXT "u:r:zygote:s0"
 #define INIT_CONTEXT "u:r:init:s0"
@@ -22,7 +25,24 @@ bool getenforce();
 
 void cache_sid(void);
 
+void ksu_selinux_policy_changed(u32 generation);
+u32 ksu_selinux_current_policy_generation(void);
+
 bool is_task_ksu_domain(const struct cred *cred);
+
+/* u:r:su:s0（迟载入守护进程及其子进程）按 ksu 目标一并隐藏。 */
+bool is_task_su_domain(const struct cred *cred);
+bool is_task_ksu_or_su_domain(const struct cred *cred);
+
+/* 普通应用需要不可见的常驻域：ksu / su / zygisk / zygiskd。 */
+bool is_task_hidden_domain_cached(const struct cred *cred);
+bool is_task_hidden_domain(const struct cred *cred);
+
+bool is_sid_ksu(u32 sid);
+
+/* 按上下文类型判定（忽略 MLS/MCS 类别差异），用于域切换闸门。 */
+bool is_sid_ksu_type(u32 sid);
+bool is_task_ksu_type(const struct cred *cred);
 
 bool is_ksu_domain();
 
@@ -54,6 +74,8 @@ void escape_to_root_for_adb_root();
 struct inode;
 struct inode_security_struct;
 struct inode_security_struct *ksu_selinux_inode(const struct inode *inode);
+bool ksu_inode_is_ksu(const struct inode *inode);
+bool ksu_inode_is_ksu_file(const struct inode *inode);
 
 struct super_block;
 struct superblock_security_struct;

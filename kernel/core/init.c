@@ -33,7 +33,17 @@
 #include "feature/hide_proc_modules.h"
 #include "feature/avc_silent.h"
 #include "feature/sepolicy_rules.h"
+#include "feature/domain_hide.h"
+#include "feature/hide_policy.h"
 #include "feature/task_setsched_hide.h"
+#include "feature/hide_syms.h"
+#include "feature/mount_hide.h"
+#include "feature/cmdline_spoof.h"
+#include "feature/maps_hide.h"
+#include "feature/children_hide.h"
+#include "feature/readdir_hide.h"
+#include "feature/locks_hide.h"
+#include "feature/uts_spoof.h"
 
 #if defined(__x86_64__) && !defined(CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER)
 #include <asm/cpufeature.h>
@@ -156,6 +166,7 @@ int __init kernelsu_init(void)
     ksu_module_blacklist_init();
 
     ksu_feature_init();
+    ksu_hide_policy_init();
     ksu_sulog_init();
     ksu_adb_root_init();
     ksu_lsm_hook_init();
@@ -169,7 +180,15 @@ int __init kernelsu_init(void)
     ksu_hide_proc_modules_init();
     ksu_avc_silent_init();
     ksu_sepolicy_rules_init();
+    ksu_domain_hide_init();
     ksu_task_setsched_hide_init();
+    ksu_hide_syms_init();
+    ksu_mount_hide_init();
+    ksu_maps_hide_init();
+    ksu_children_hide_init();
+    ksu_readdir_hide_init();
+    ksu_locks_hide_init();
+    ksu_uts_spoof_init();
 
     ksu_supercalls_init();
     ksu_app_profile_init();
@@ -194,6 +213,7 @@ int __init kernelsu_init(void)
         ksu_throne_tracker_init();
         ksu_observer_init();
         ksu_file_wrapper_init();
+        ksu_cmdline_spoof_init();
 
         ksu_boot_completed = true;
         track_throne(false);
@@ -252,10 +272,17 @@ void __exit kernelsu_exit(void)
 
     // ---- 新增：隐藏特性清理（逆序）----
     ksu_task_setsched_hide_exit();
+    ksu_mount_hide_exit();
+    ksu_maps_hide_exit();
+    ksu_children_hide_exit();
+    ksu_readdir_hide_exit();
+    ksu_locks_hide_exit();
+    ksu_domain_hide_exit();
     ksu_sepolicy_rules_exit();
     ksu_avc_silent_exit();
     ksu_hide_proc_modules_exit();
     ksu_hide_kallsyms_exit();
+    ksu_hide_policy_exit();
 
     ksu_shell_su_adb_only_exit();
     ksu_selinux_hide_exit();

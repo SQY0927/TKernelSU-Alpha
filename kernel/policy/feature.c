@@ -29,6 +29,12 @@ static const char *const feature_names[KSU_FEATURE_MAX] = {
     [KSU_FEATURE_SU_COMPAT_PATH_NEWFSTATAT] = "su_compat_path_newfstatat",
     [KSU_FEATURE_SEPOLICY_RULES] = "sepolicy_rules",
     [KSU_FEATURE_TASK_SETSCHED_HIDE] = "task_setsched_hide",
+    [KSU_FEATURE_DOMAIN_HIDE] = "domain_hide",
+    [KSU_FEATURE_HIDE_PROC] = "hide_proc",
+    [KSU_FEATURE_HIDE_FILE] = "hide_file",
+    [KSU_FEATURE_HIDE_PROBE] = "hide_probe",
+    [KSU_FEATURE_HIDE_DMESG] = "hide_dmesg",
+    [KSU_FEATURE_HIDE_AUDIT] = "hide_audit",
 };
 
 // Features forced by boot config. Written only while parsing module params

@@ -114,9 +114,10 @@ pub fn run(package_name: &String, kmi: Option<String>, allow_shell: bool) -> Res
         warn!("init features failed: {e}");
     }
 
-    // 迟载入时内核不会再触发 post-fs-data，这两步必须在这里补上：
-    // 固定路径允许清单默认开启时的应用，以及 AVC 日志的清空与抓取。
+    // 迟载入时内核不会再触发 post-fs-data，这些步骤必须在这里补上：
+    // 两类默认规则的应用，以及 AVC 日志的清空与抓取。
     crate::feature::apply_sepolicy_rules_default_if_enabled();
+    crate::feature::apply_domain_hide_rules_default_if_enabled();
     crate::avclog::prepare_boot_log();
     crate::avclog::ensure_avclogd_running();
 

@@ -24,7 +24,16 @@ enum ksu_feature_id {
     KSU_FEATURE_SEPOLICY_RULES = 16,
     // task_setscheduler 窄路隐藏：普通应用访问 ksu 域进程/标签时按对象返回无此进程/无此文件
     KSU_FEATURE_TASK_SETSCHED_HIDE = 17,
-    KSU_FEATURE_MAX = 18
+    // 普通应用看不到 ksu 域任务、proc 文件与目录项，分别返回 ESRCH/ENOENT
+    KSU_FEATURE_DOMAIN_HIDE = 18,
+    // 分类隐藏开关：只影响 uid<10000 的系统身份，普通应用始终强制隐藏
+    KSU_FEATURE_HIDE_PROC = 19,
+    KSU_FEATURE_HIDE_FILE = 20,
+    KSU_FEATURE_HIDE_PROBE = 21,
+    KSU_FEATURE_HIDE_DMESG = 22,
+    // 审计表开关：被隐藏的访问写入 /data/adb/ksu/hide_audit_<cat>.log，重启归零
+    KSU_FEATURE_HIDE_AUDIT = 23,
+    KSU_FEATURE_MAX = 24
 };
 
 #endif

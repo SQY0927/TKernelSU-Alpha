@@ -42,10 +42,20 @@ bool ksu_has_syscall_hook(int nr);
 void ksu_syscall_table_hook(int nr, syscall_fn_t fn, syscall_fn_t *old);
 
 // Restore syscall_table[@nr] to its original value recorded by
-// ksu_syscall_table_hook(), and remove the entry from the tracking list.
+// ksu_syscall_table_hook(), and remove the entry from the tracking list only
+// after the patch succeeds. Returns 0 on success or a negative errno.
 // Use this to cleanly undo a direct hook when it is no longer needed
 // (e.g. ksud unhooking __NR_read after init.rc injection is done).
-void ksu_syscall_table_unhook(int nr);
+int ksu_syscall_table_unhook(int nr);
+
+// Compat syscall tables are separate from the native table. The highest
+// compat syscall hooked here is readlinkat: 332 (ARM EABI) or 305 (IA32).
+#define KSU_COMPAT_SYSCALL_MAX 512
+
+// Hook/unhook a compat syscall table entry. Returns 0 on success or a negative
+// errno when the compat table is unavailable, nr is invalid, or patching fails.
+int ksu_compat_syscall_table_hook(int nr, syscall_fn_t fn, syscall_fn_t *old);
+int ksu_compat_syscall_table_unhook(int nr);
 
 void ksu_syscall_hook_init(void);
 void ksu_syscall_hook_exit(void);

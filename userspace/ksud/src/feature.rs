@@ -1,11 +1,12 @@
 use crate::sulog;
 use anyhow::{Context, Result, bail};
 use const_format::concatcp;
-use std::collections::HashMap;
-use std::fs::File;
+use std::collections::{HashMap, HashSet};
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::defs;
 use crate::feature_id::{FeatureId, parse_feature_id};
@@ -17,8 +18,9 @@ const FEATURE_VERSION: u32 = 1;
 
 // 本次开机是否已经应用过固定路径允许清单，避免开机阶段重复换策略。
 static SEPOLICY_RULES_APPLIED: AtomicBool = AtomicBool::new(false);
+static DOMAIN_HIDE_RULES_APPLIED: AtomicBool = AtomicBool::new(false);
 
-fn on_feature_applied(feature_id: FeatureId, value: u64) {
+fn on_feature_applied(feature_id: FeatureId, value: u64) -> Result<()> {
     if feature_id == FeatureId::Sulog
         && value != 0
         && let Err(err) = sulog::ensure_sulogd_running()
@@ -27,26 +29,43 @@ fn on_feature_applied(feature_id: FeatureId, value: u64) {
     }
 
     if feature_id == FeatureId::SepolicyRules && value != 0 {
-        match crate::sepolicy::bootstrap_allowlist_default() {
-            Ok(count) => {
-                SEPOLICY_RULES_APPLIED.store(true, Ordering::Relaxed);
-                log::info!("sepolicy_rules: applied {count} allow rule(s)");
-            }
-            Err(err) => log::warn!("sepolicy_rules: apply allow list failed: {err:#}"),
-        }
+        let count = crate::sepolicy::bootstrap_allowlist_default()
+            .context("sepolicy_rules: apply allow list failed")?;
+        SEPOLICY_RULES_APPLIED.store(true, Ordering::Relaxed);
+        log::info!("sepolicy_rules: applied {count} allow rule(s)");
+    }
+
+    if feature_id == FeatureId::DomainHide && value != 0 {
+        let count = crate::domain_hide::bootstrap_default()
+            .context("domain_hide: apply rules failed")?;
+        DOMAIN_HIDE_RULES_APPLIED.store(true, Ordering::Relaxed);
+        log::info!("domain_hide: applied {count} dontaudit rule(s)");
     }
 
     // 运行期开启窄路隐藏时也要拉起 AVC 日志抓取，不必等到下次开机
     if feature_id == FeatureId::TaskSchedHide && value != 0 {
         crate::avclog::ensure_avclogd_running();
     }
+
+    Ok(())
 }
 
 fn set_kernel_feature(feature_id: FeatureId, value: u64) -> Result<()> {
+    let previous = crate::ksucalls::get_feature(feature_id as u32)
+        .with_context(|| format!("Failed to get feature {} before update", feature_id.name()))?
+        .value;
     crate::ksucalls::set_feature(feature_id as u32, value)
         .with_context(|| format!("Failed to set feature {} to {value}", feature_id.name()))?;
 
-    on_feature_applied(feature_id, value);
+    if let Err(err) = on_feature_applied(feature_id, value) {
+        if let Err(rollback_err) = crate::ksucalls::set_feature(feature_id as u32, previous) {
+            log::error!(
+                "Failed to roll back feature {} after userspace setup failed: {rollback_err:#}",
+                feature_id.name()
+            );
+        }
+        return Err(err);
+    }
 
     Ok(())
 }
@@ -79,9 +98,8 @@ pub fn load_binary_config() -> Result<HashMap<u32, u64>> {
     let version = u32::from_le_bytes(version_buf);
 
     if version != FEATURE_VERSION {
-        log::warn!(
-            "Feature config version mismatch: expected {FEATURE_VERSION}, got {version
-            }",
+        bail!(
+            "Feature config version mismatch: expected {FEATURE_VERSION}, got {version}"
         );
     }
 
@@ -116,31 +134,69 @@ pub fn load_binary_config() -> Result<HashMap<u32, u64>> {
     Ok(features)
 }
 
+static FEATURE_CONFIG_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
 pub fn save_binary_config(features: &HashMap<u32, u64>) -> Result<()> {
     crate::utils::ensure_dir_exists(Path::new(defs::WORKING_DIR))?;
 
     let path = Path::new(FEATURE_CONFIG_PATH);
-    let mut file = File::create(path).with_context(|| "Failed to create feature config")?;
+    // Write and sync a separate file before replacing the old config. The temp
+    // name is unique to this process and attempt; create_new rejects collisions.
+    let (temp_path, mut file) = (0..100)
+        .find_map(|_| {
+            let seq = FEATURE_CONFIG_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let temp_path = Path::new(defs::WORKING_DIR)
+                .join(format!(".feature_config.{}.{seq}.tmp", std::process::id()));
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&temp_path)
+            {
+                Ok(file) => Some(Ok((temp_path, file))),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => None,
+                Err(err) => Some(Err(err).with_context(|| {
+                    format!("Failed to create temporary feature config {}", temp_path.display())
+                })),
+            }
+        })
+        .ok_or_else(|| anyhow::anyhow!("Failed to allocate temporary feature config"))??;
 
-    file.write_all(&FEATURE_MAGIC.to_le_bytes())
-        .with_context(|| "Failed to write magic")?;
+    let write_result = (|| -> Result<()> {
+        file.write_all(&FEATURE_MAGIC.to_le_bytes())
+            .with_context(|| "Failed to write magic")?;
 
-    file.write_all(&FEATURE_VERSION.to_le_bytes())
-        .with_context(|| "Failed to write version")?;
+        file.write_all(&FEATURE_VERSION.to_le_bytes())
+            .with_context(|| "Failed to write version")?;
 
-    let count = features.len() as u32;
-    file.write_all(&count.to_le_bytes())
-        .with_context(|| "Failed to write count")?;
+        let count = features.len() as u32;
+        file.write_all(&count.to_le_bytes())
+            .with_context(|| "Failed to write count")?;
 
-    for (&id, &value) in features {
-        file.write_all(&id.to_le_bytes())
-            .with_context(|| format!("Failed to write feature id {id}"))?;
-        file.write_all(&value.to_le_bytes())
-            .with_context(|| format!("Failed to write feature value for id {id}"))?;
+        for (&id, &value) in features {
+            file.write_all(&id.to_le_bytes())
+                .with_context(|| format!("Failed to write feature id {id}"))?;
+            file.write_all(&value.to_le_bytes())
+                .with_context(|| format!("Failed to write feature value for id {id}"))?;
+        }
+
+        file.sync_all()
+            .with_context(|| "Failed to sync feature config")?;
+        Ok(())
+    })();
+
+    // Explicitly close before rename: required on Windows and harmless on Android.
+    drop(file);
+    if let Err(err) = write_result {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(err);
     }
 
-    file.sync_all()
-        .with_context(|| "Failed to sync feature config")?;
+    // Android/POSIX rename atomically replaces an existing destination.
+    if let Err(err) = std::fs::rename(&temp_path, path) {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(err).with_context(|| "Failed to replace feature config");
+    }
 
     log::info!("Saved {} features to config", features.len());
     Ok(())
@@ -200,6 +256,27 @@ pub fn apply_sepolicy_rules_default_if_enabled() {
         Err(err) => {
             SEPOLICY_RULES_APPLIED.store(false, Ordering::Relaxed);
             log::warn!("sepolicy_rules: apply allow list failed: {err:#}");
+        }
+    }
+}
+
+pub fn apply_domain_hide_rules_default_if_enabled() {
+    if DOMAIN_HIDE_RULES_APPLIED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+
+    let enabled = crate::ksucalls::get_feature(FeatureId::DomainHide as u32)
+        .is_ok_and(|state| state.supported && state.value != 0);
+    if !enabled {
+        log::info!("domain_hide: disabled, skip dontaudit rules");
+        return;
+    }
+
+    match crate::domain_hide::bootstrap_default() {
+        Ok(count) => log::info!("domain_hide: applied {count} dontaudit rule(s) at boot"),
+        Err(err) => {
+            DOMAIN_HIDE_RULES_APPLIED.store(false, Ordering::Relaxed);
+            log::warn!("domain_hide: apply dontaudit rules failed: {err:#}");
         }
     }
 }
@@ -440,8 +517,9 @@ pub fn check_feature(id: &str) -> Result<()> {
 }
 
 /// Forced features are applied by the kernel itself, only do the userspace part.
-/// Runs regardless of safe mode and the persisted config, as the kernel applies
-/// them in both cases.
+/// Normal boot and late-load call this regardless of the persisted config.
+/// Safe mode returns before this call: forced features' userspace rules are not
+/// loaded in safe mode (even though the kernel still forces the features).
 pub fn init_forced_features() {
     for feature_id in FeatureId::ALL {
         if let Ok(state) = crate::ksucalls::get_feature(feature_id as u32)
@@ -452,7 +530,12 @@ pub fn init_forced_features() {
                 feature_id.name(),
                 state.value
             );
-            on_feature_applied(feature_id, state.value);
+            if let Err(err) = on_feature_applied(feature_id, state.value) {
+                log::warn!(
+                    "Feature '{}' forced userspace rules failed: {err:#}",
+                    feature_id.name()
+                );
+            }
         }
     }
 }
@@ -460,9 +543,10 @@ pub fn init_forced_features() {
 pub fn init_features() -> Result<()> {
     log::info!("Initializing features from config...");
 
-    let mut features = load_binary_config()?;
+    let features = load_binary_config()?;
 
     // Get managed features from active modules and skip them during init
+    let mut managed_feature_ids = HashSet::new();
     if let Ok(managed_features_map) = crate::module::get_managed_features() {
         if !managed_features_map.is_empty() {
             log::info!(
@@ -470,7 +554,8 @@ pub fn init_features() -> Result<()> {
                 managed_features_map.len()
             );
 
-            // Build a set of all managed feature IDs to skip
+            // Skip applying managed features, but keep their persisted values
+            // so removing the module later restores the user's preference.
             for (module_id, feature_list) in &managed_features_map {
                 log::info!(
                     "Module '{module_id}' manages {} feature(s)",
@@ -480,8 +565,8 @@ pub fn init_features() -> Result<()> {
                 for feature_name in feature_list {
                     if let Ok(feature_id) = parse_feature_id(feature_name) {
                         let feature_id_u32 = feature_id as u32;
-                        // Remove managed features from config, let modules control them
-                        if features.remove(&feature_id_u32).is_some() {
+                        managed_feature_ids.insert(feature_id_u32);
+                        if features.contains_key(&feature_id_u32) {
                             log::info!(
                                 "  - Skipping managed feature '{feature_name}' (controlled by module: {module_id})",
                             );
@@ -504,14 +589,19 @@ pub fn init_features() -> Result<()> {
         );
     }
 
-    if features.is_empty() {
+    let features_to_apply: HashMap<u32, u64> = features
+        .iter()
+        .filter(|(id, _)| !managed_feature_ids.contains(id))
+        .map(|(&id, &value)| (id, value))
+        .collect();
+    if features_to_apply.is_empty() {
         log::info!("No features to apply, skipping initialization");
         return Ok(());
     }
 
-    apply_config(&features);
+    apply_config(&features_to_apply);
 
-    // Save the configuration (excluding managed features)
+    // Persist the original map, including module-managed user preferences.
     save_binary_config(&features)?;
     log::info!("Saved feature configuration to file");
 

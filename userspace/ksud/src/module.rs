@@ -165,6 +165,8 @@ fn foreach_active_module(f: impl FnMut(&Path) -> Result<()>) -> Result<()> {
 }
 
 pub fn load_sepolicy_rule() -> Result<()> {
+    let mut applied = 0;
+    let mut failed = 0;
     foreach_active_module(|path| {
         let rule_file = path.join("sepolicy.rule");
         if !rule_file.exists() {
@@ -172,12 +174,17 @@ pub fn load_sepolicy_rule() -> Result<()> {
         }
         info!("load policy: {}", rule_file.display());
 
-        if sepolicy::apply_file(&rule_file).is_err() {
-            warn!("Failed to load sepolicy.rule for {}", rule_file.display());
+        match sepolicy::apply_file(&rule_file) {
+            Ok(()) => applied += 1,
+            Err(err) => {
+                failed += 1;
+                warn!("Failed to load sepolicy.rule for {}: {err:#}", rule_file.display());
+            }
         }
         Ok(())
     })?;
 
+    info!("Module sepolicy rules: {applied} file(s) succeeded, {failed} failed");
     Ok(())
 }
 

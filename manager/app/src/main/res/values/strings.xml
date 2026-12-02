@@ -171,7 +171,7 @@
     <string name="settings_page_compatibility">Compatibility</string>
     <string name="settings_page_compatibility_intro">Per-syscall /system/bin/su masquerade for statx, faccessat, faccessat2, and newfstatat. Disabling an entry stops intercepting that syscall immediately; calls already in flight fall back to the original syscall.</string>
     <string name="settings_page_hide">Hide</string>
-    <string name="settings_page_hide_intro">Hides TKernelSU traces: SELinux rules, kernel symbols, and AVC audit records.</string>
+    <string name="settings_page_hide_intro">Hides TKernelSU traces, including tasks, procfs entries, and SELinux domains/labels, as well as SELinux rules, kernel symbols, and AVC audit records.</string>
     <string name="settings_page_advanced">Advanced</string>
     <string name="settings_page_advanced_intro">Logging, module umount, reboot, and debugging options. These do not affect root authorization.</string>
     <string name="settings_page_about">About</string>
@@ -184,6 +184,8 @@
     <string name="settings_selinux_hide_summary">Prevent applications from detecting SELinux modifications</string>
     <string name="settings_selinux_hide_reboot_required">Reboot to take effect</string>
     <string name="settings_selinux_hide_failed">Error: %d</string>
+    <string name="settings_feature_write_failed">Failed to apply setting</string>
+    <string name="settings_feature_save_failed">Applied for this boot, but failed to save</string>
     <string name="settings_selinux_mode">SELinux mode</string>
     <string name="settings_selinux_mode_summary">Current: %1$s. Tap to switch (requires root).</string>
     <string name="settings_selinux_mode_failed">Failed to switch SELinux mode</string>
@@ -288,6 +290,18 @@
     <string name="settings_hide_kallsyms_summary">Drop kernel symbol lines containing TKernelSU markers from /proc/kallsyms for app UIDs</string>
     <string name="settings_task_setsched_hide">Hide task scheduler access</string>
     <string name="settings_task_setsched_hide_summary">Hide ksu-domain tasks and labels from apps that cannot see other processes, replying as if they do not exist</string>
+    <string name="settings_domain_hide">ksu domain hiding</string>
+    <string name="settings_domain_hide_summary">Control hiding of ksu-domain tasks, proc entries and labels from ordinary apps using the current bitmask; covered accesses return ESRCH/ENOENT without SELinux denials</string>
+    <string name="settings_hide_proc">Hide /proc (system identity)</string>
+    <string name="settings_hide_proc_summary">Also hide ksu-domain /proc entries from uid&lt;10000 system processes; ordinary apps are always hidden</string>
+    <string name="settings_hide_file">Hide files (system identity)</string>
+    <string name="settings_hide_file_summary">Also hide /data/adb, ksud binaries and /sys/module entries from system processes; ordinary apps are always hidden</string>
+    <string name="settings_hide_probe">Hide probe syscalls (system identity)</string>
+    <string name="settings_hide_probe_summary">Also return ESRCH for pid-probing syscalls (kill, pidfd_open, sched_get*, ...) from system processes</string>
+    <string name="settings_hide_dmesg">Hide dmesg (system identity)</string>
+    <string name="settings_hide_dmesg_summary">Also block syslog()/dmesg reads and /dev/kmsg opens for system processes</string>
+    <string name="settings_hide_audit">Hide audit log</string>
+    <string name="settings_hide_audit_summary">Append hidden-access records (time, uid, pid, object, operation) to /data/adb/ksu/hide_audit_&lt;cat&gt;.log; files are truncated on every boot</string>
     <string name="settings_sepolicy_rules">External sepolicy rules</string>
     <string name="settings_sepolicy_rules_summary">Apply supplemental allow rules from /data/adb/ksu/sepolicy.rules at boot; a template is generated when the file is missing</string>
     <string name="menu_sort">Sort</string>

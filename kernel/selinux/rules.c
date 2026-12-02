@@ -180,6 +180,7 @@ void apply_kernelsu_rules()
 
     rcu_assign_pointer(selinux_state.policy, pol);
     synchronize_rcu();
+    ksu_selinux_policy_changed(pol->latest_granting);
     ksu_destroy_sepolicy(old_pol);
 
     reset_avc_cache(pol->latest_granting);
@@ -543,6 +544,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 
     rcu_assign_pointer(selinux_state.policy, pol);
     synchronize_rcu();
+    ksu_selinux_policy_changed(pol->latest_granting);
     ksu_destroy_sepolicy(old_pol);
 
     reset_avc_cache(pol->latest_granting);

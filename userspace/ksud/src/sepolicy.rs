@@ -12,7 +12,7 @@ use nom::{
 };
 use std::{path::Path, vec};
 
-type SeObject<'a> = Vec<&'a str>;
+pub(crate) type SeObject<'a> = Vec<&'a str>;
 
 fn is_sepolicy_char(c: char) -> bool {
     c.is_alphanum() || c == '_' || c == '-'
@@ -69,12 +69,12 @@ trait SeObjectParser<'a> {
 }
 
 #[derive(Debug, PartialEq, Eq, new)]
-struct NormalPerm<'a> {
-    op: &'a str,
-    source: SeObject<'a>,
-    target: SeObject<'a>,
-    class: SeObject<'a>,
-    perm: SeObject<'a>,
+pub(crate) struct NormalPerm<'a> {
+    pub(crate) op: &'a str,
+    pub(crate) source: SeObject<'a>,
+    pub(crate) target: SeObject<'a>,
+    pub(crate) class: SeObject<'a>,
+    pub(crate) perm: SeObject<'a>,
 }
 
 #[derive(Debug, PartialEq, Eq, new)]
@@ -365,10 +365,10 @@ where
         if trimmed_line.is_empty() || trimmed_line.starts_with('#') {
             continue;
         }
-        if let Ok((_, statement)) = PolicyStatement::parse(trimmed_line) {
-            statements.push(statement);
-        } else if strict {
-            bail!("Failed to parse policy statement: {line}")
+        match PolicyStatement::parse(trimmed_line) {
+            Ok((rest, statement)) if rest.trim().is_empty() => statements.push(statement),
+            _ if strict => bail!("Failed to parse policy statement: {line}"),
+            _ => {}
         }
     }
     Ok(statements)
@@ -722,6 +722,19 @@ fn flatten_atomic_statements<'a>(
     Ok(policies)
 }
 
+pub(crate) fn parse_normal_perm(input: &str) -> Result<NormalPerm<'_>> {
+    match NormalPerm::parse(input) {
+        Ok((rest, perm)) if rest.trim().is_empty() => Ok(perm),
+        _ => bail!("failed to parse normal sepolicy rule: {input}"),
+    }
+}
+
+pub(crate) fn apply_normal_perms(perms: Vec<NormalPerm<'_>>, strict: bool) -> Result<()> {
+    let statements: Vec<PolicyStatement<'_>> =
+        perms.into_iter().map(PolicyStatement::NormalPerm).collect();
+    apply_rules_batch(&statements, strict)
+}
+
 fn apply_rules_batch<'a>(statements: &'a [PolicyStatement<'a>], strict: bool) -> Result<()> {
     let policies = flatten_atomic_statements(statements)?;
     if policies.is_empty() {
@@ -743,6 +756,16 @@ fn apply_rules_batch<'a>(statements: &'a [PolicyStatement<'a>], strict: bool) ->
                     return Err(err);
                 }
                 log::warn!("{err}");
+                println!(
+                    "Sepolicy batch: {} succeeded, {} failed",
+                    applied_count,
+                    policies.len() - applied_count
+                );
+            } else if !strict {
+                println!(
+                    "Sepolicy batch: {} succeeded, 0 failed",
+                    applied_count
+                );
             }
         }
         Err(e) => {
@@ -750,6 +773,7 @@ fn apply_rules_batch<'a>(statements: &'a [PolicyStatement<'a>], strict: bool) ->
             if strict {
                 return Err(anyhow::anyhow!("apply sepolicy batch failed: {e}"));
             }
+            println!("Sepolicy batch: 0 succeeded, {} failed", policies.len());
         }
     }
 

@@ -103,6 +103,12 @@ enum Commands {
         command: Sepolicy,
     },
 
+    /// Hide ksu-domain processes and proc entries from ordinary apps
+    DomainHide {
+        #[command(subcommand)]
+        command: DomainHide,
+    },
+
     /// Manage App Profiles
     Profile {
         #[command(subcommand)]
@@ -275,6 +281,24 @@ enum Sepolicy {
 
     /// Apply the fixed-path allow list
     ApplyRules,
+}
+
+#[derive(clap::Subcommand, Debug)]
+enum DomainHide {
+    /// Check a dontaudit rule without applying it
+    Check { rule: String },
+
+    /// Apply a strict dontaudit rules file
+    Apply { file: String },
+
+    /// Read the fixed-path dontaudit rules file
+    Rules,
+
+    /// Apply the fixed-path dontaudit rules file
+    ApplyRules,
+
+    /// Disable runtime domain hiding
+    Disable,
 }
 
 #[derive(clap::Subcommand, Debug)]
@@ -661,6 +685,20 @@ pub fn run() -> Result<()> {
                     crate::defs::SEPOLICY_RULES_PATH
                 );
             }),
+        },
+        Commands::DomainHide { command } => match command {
+            DomainHide::Check { rule } => crate::domain_hide::check_rule(&rule),
+            DomainHide::Apply { file } => crate::domain_hide::apply_file(file).map(|count| {
+                println!("Applied {count} domain hide dontaudit rule(s)");
+            }),
+            DomainHide::Rules => crate::domain_hide::print_default(),
+            DomainHide::ApplyRules => crate::domain_hide::bootstrap_default().map(|count| {
+                println!(
+                    "Applied {count} domain hide dontaudit rule(s) from {}",
+                    crate::defs::DOMAIN_HIDE_RULES_PATH
+                );
+            }),
+            DomainHide::Disable => crate::domain_hide::disable(),
         },
         Commands::LateLoad {
             magica,

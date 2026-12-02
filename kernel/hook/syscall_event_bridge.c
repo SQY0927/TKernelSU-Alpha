@@ -20,6 +20,7 @@
 #include "hook/syscall_hook.h"
 #include "hook/syscall_event_bridge.h"
 #include "feature/adb_root.h"
+#include "feature/app_domain_hide.h"
 #include "preinit/preinit.h"
 
 static int ksu_handle_init_mark_tracker(const char __user **filename_user)
@@ -53,6 +54,9 @@ long __nocfi ksu_hook_faccessat(int orig_nr, const struct pt_regs *regs)
 {
     struct pt_regs *r = (struct pt_regs *)regs;
 
+    if (ksu_app_domain_hide_blocks_path((int)PT_REGS_PARM1(r),
+                                       (const char __user *)PT_REGS_PARM2(r)))
+        return -ENOENT;
     if (!static_branch_unlikely(&ksu_su_compat_faccessat_key))
         return ksu_syscall_table[orig_nr](regs);
 
@@ -69,6 +73,9 @@ long __nocfi ksu_hook_statx(int orig_nr, const struct pt_regs *regs)
 {
     struct pt_regs *r = (struct pt_regs *)regs;
 
+    if (ksu_app_domain_hide_blocks_path((int)PT_REGS_PARM1(r),
+                                       (const char __user *)PT_REGS_PARM2(r)))
+        return -ENOENT;
     if (!static_branch_unlikely(&ksu_su_compat_statx_key))
         return ksu_syscall_table[orig_nr](regs);
 
@@ -79,6 +86,9 @@ long __nocfi ksu_hook_faccessat2(int orig_nr, const struct pt_regs *regs)
 {
     struct pt_regs *r = (struct pt_regs *)regs;
 
+    if (ksu_app_domain_hide_blocks_path((int)PT_REGS_PARM1(r),
+                                       (const char __user *)PT_REGS_PARM2(r)))
+        return -ENOENT;
     if (!static_branch_unlikely(&ksu_su_compat_faccessat2_key))
         return ksu_syscall_table[orig_nr](regs);
 
@@ -89,6 +99,9 @@ long __nocfi ksu_hook_newfstatat(int orig_nr, const struct pt_regs *regs)
 {
     struct pt_regs *r = (struct pt_regs *)regs;
 
+    if (ksu_app_domain_hide_blocks_path((int)PT_REGS_PARM1(r),
+                                       (const char __user *)PT_REGS_PARM2(r)))
+        return -ENOENT;
     if (!static_branch_unlikely(&ksu_su_compat_newfstatat_key))
         return ksu_syscall_table[orig_nr](regs);
 
@@ -111,6 +124,10 @@ static long __nocfi ksu_hook_execve_common(int orig_nr, const struct pt_regs *re
     bool current_is_init = is_init(current_cred());
     struct ksu_sulog_pending_event *pending_root_execve = NULL;
     long ret;
+
+    if (ksu_app_domain_hide_blocks_path(execveat ? (int)PT_REGS_PARM1(regs) : AT_FDCWD,
+                                       *filename_user))
+        return -ENOENT;
 
     if (static_branch_unlikely(&ksud_execve_key)) {
         if (execveat) {

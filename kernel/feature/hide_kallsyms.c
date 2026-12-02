@@ -7,6 +7,7 @@
 #include <linux/module.h>
 
 #include "feature/hide_kallsyms.h"
+#include "feature/hide_policy.h"
 #include "infra/symbol_resolver.h"
 #include "policy/feature.h"
 #include "uapi/feature.h"
@@ -162,8 +163,9 @@ static int hooked_kallsyms_show(struct seq_file *m, void *v)
     if (unlikely(!orig))
         return 0;
 
-    // 快路径：未启用 或 非应用进程，直接透传，零额外开销
-    if (likely(!READ_ONCE(ksu_hide_kallsyms_enabled) || current_uid().val < 10000))
+    // 快路径：未启用 或 当前来源无需隐藏，直接透传，零额外开销
+    if (likely(!READ_ONCE(ksu_hide_kallsyms_enabled) ||
+               !ksu_hide_should_hide(KSU_HIDE_CAT_KALLSYMS, "kallsyms", "read")))
         return kallsyms_call_show(orig, m, v);
 
     before = m->count;
@@ -241,6 +243,7 @@ static int hide_kallsyms_feature_set(u64 value)
     }
 
     WRITE_ONCE(ksu_hide_kallsyms_enabled, value != 0);
+    ksu_hide_set_category(KSU_HIDE_CAT_KALLSYMS, value != 0);
     return 0;
 }
 
@@ -331,6 +334,7 @@ void __exit ksu_hide_kallsyms_exit(void)
 
     // 先复位使能标志：即便后续恢复失败，钩子也只剩原始 show 的透传语义
     WRITE_ONCE(ksu_hide_kallsyms_enabled, false);
+    ksu_hide_set_category(KSU_HIDE_CAT_KALLSYMS, false);
     WRITE_ONCE(ksu_hide_kallsyms_hooked, false);
 
     if (kallsyms_show_slot && orig_kallsyms_show) {

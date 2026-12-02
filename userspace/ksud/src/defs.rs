@@ -18,6 +18,7 @@ mod android {
     pub const SULOGD_LOCK_PATH: &str = concatcp!(WORKING_DIR, "sulogd.lock");
     // 固定路径、可随时编辑的 SELinux allow 清单（一行一条，用户态解析/校验/应用）
     pub const SEPOLICY_RULES_PATH: &str = concatcp!(WORKING_DIR, "sepolicy.rules");
+    pub const DOMAIN_HIDE_RULES_PATH: &str = concatcp!(WORKING_DIR, "domain_hide.rules");
 
     pub const PROFILE_DIR: &str = concatcp!(WORKING_DIR, "profile/");
     pub const PROFILE_SELINUX_DIR: &str = concatcp!(PROFILE_DIR, "selinux/");

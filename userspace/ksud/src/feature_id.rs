@@ -26,10 +26,16 @@ pub enum FeatureId {
     SuCompatPathNewfstatat = 15,
     SepolicyRules = 16,
     TaskSchedHide = 17,
+    DomainHide = 18,
+    HideProc = 19,
+    HideFile = 20,
+    HideProbe = 21,
+    HideDmesg = 22,
+    HideAudit = 23,
 }
 
 impl FeatureId {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 21] = [
         Self::SuCompat,
         Self::KernelUmount,
         Self::Sulog,
@@ -45,6 +51,12 @@ impl FeatureId {
         Self::SuCompatPathNewfstatat,
         Self::SepolicyRules,
         Self::TaskSchedHide,
+        Self::DomainHide,
+        Self::HideProc,
+        Self::HideFile,
+        Self::HideProbe,
+        Self::HideDmesg,
+        Self::HideAudit,
     ];
 
     pub const fn from_u32(id: u32) -> Option<Self> {
@@ -65,6 +77,12 @@ impl FeatureId {
             15 => Some(Self::SuCompatPathNewfstatat),
             16 => Some(Self::SepolicyRules),
             17 => Some(Self::TaskSchedHide),
+            18 => Some(Self::DomainHide),
+            19 => Some(Self::HideProc),
+            20 => Some(Self::HideFile),
+            21 => Some(Self::HideProbe),
+            22 => Some(Self::HideDmesg),
+            23 => Some(Self::HideAudit),
             _ => None,
         }
     }
@@ -87,6 +105,12 @@ impl FeatureId {
             Self::SuCompatPathNewfstatat => "su_compat_path_newfstatat",
             Self::SepolicyRules => "sepolicy_rules",
             Self::TaskSchedHide => "task_setsched_hide",
+            Self::DomainHide => "domain_hide",
+            Self::HideProc => "hide_proc",
+            Self::HideFile => "hide_file",
+            Self::HideProbe => "hide_probe",
+            Self::HideDmesg => "hide_dmesg",
+            Self::HideAudit => "hide_audit",
         }
     }
 
@@ -136,6 +160,24 @@ impl FeatureId {
             Self::TaskSchedHide => {
                 "task_setscheduler Hide - hide ksu-domain tasks from apps that cannot see other processes (ESRCH/ENOENT, no AVC)"
             }
+            Self::DomainHide => {
+                "Domain Hide - hide ksu-domain processes and proc entries from ordinary apps (ESRCH/ENOENT, no AVC)"
+            }
+            Self::HideProc => {
+                "Hide Proc (system identity) - also hide ksu-domain /proc entries from uid<10000 system processes"
+            }
+            Self::HideFile => {
+                "Hide Files (system identity) - also hide /data/adb, ksud binaries and /sys/module entries from system processes"
+            }
+            Self::HideProbe => {
+                "Hide Probe Syscalls (system identity) - also return ESRCH for pid-probing syscalls from system processes"
+            }
+            Self::HideDmesg => {
+                "Hide dmesg (system identity) - also block syslog()/dmesg reads for system processes"
+            }
+            Self::HideAudit => {
+                "Hide Audit Log - append hidden-access records to /data/adb/ksu/hide_audit_<cat>.log (reset on boot)"
+            }
         }
     }
 }
@@ -158,6 +200,12 @@ pub fn parse_feature_id(name: &str) -> Result<FeatureId> {
         "su_compat_path_newfstatat" | "15" => Ok(FeatureId::SuCompatPathNewfstatat),
         "sepolicy_rules" | "16" => Ok(FeatureId::SepolicyRules),
         "task_setsched_hide" | "17" => Ok(FeatureId::TaskSchedHide),
+        "domain_hide" | "18" => Ok(FeatureId::DomainHide),
+        "hide_proc" | "19" => Ok(FeatureId::HideProc),
+        "hide_file" | "20" => Ok(FeatureId::HideFile),
+        "hide_probe" | "21" => Ok(FeatureId::HideProbe),
+        "hide_dmesg" | "22" => Ok(FeatureId::HideDmesg),
+        "hide_audit" | "23" => Ok(FeatureId::HideAudit),
         _ => bail!("Unknown feature: {name}"),
     }
 }

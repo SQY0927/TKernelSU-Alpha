@@ -193,8 +193,8 @@ class SettingsRepositoryImpl : SettingsRepository {
 
     override suspend fun queryFeatureValue(feature: String): Long? = getFeatureValue(feature)
 
-    override fun applyFeatureToggle(feature: String, enabled: Boolean): Boolean =
-        execKsud("feature set $feature ${if (enabled) 1 else 0}", true)
+    override fun applyFeatureValue(feature: String, value: Long): Boolean =
+        execKsud("feature set $feature $value", true)
 
     override suspend fun getKernelUmountStatus(): String = getFeatureStatus("kernel_umount")
 
@@ -270,7 +270,6 @@ class SettingsRepositoryImpl : SettingsRepository {
 
     override fun setDefaultUmountModules(enabled: Boolean): Boolean = Natives.setDefaultUmountModules(enabled)
 
-    override fun execKsudFeatureSave() {
+    override fun execKsudFeatureSave(): Boolean =
         execKsud("feature save", true)
-    }
 }

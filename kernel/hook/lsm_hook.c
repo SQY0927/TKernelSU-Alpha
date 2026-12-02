@@ -345,11 +345,16 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
                     selected_slot = (void **)((char *)selected_entry + hook->hook_offset);
                     selected_origin = *selected_slot;
                 } else {
+                    /*
+                     * 空链表：把一个自带 hlist_node 的静态条目挂到 head 首位。
+                     * 只初始化指针，不调用 hlist_add_head（非 RCU 安全，且这里
+                     * 后续用 ksu_patch_text 原子写 head->first）。security_hook_list
+                     * 的 lsm 字段在不同内核版本类型不同（const char * /
+                     * struct lsm_id *），保持 NULL 以兼容全部 GKI 版本。
+                     */
                     selected_entry = &hook->list;
-                    hook->list.head = head;
                     hook->list.list.next = NULL;
                     hook->list.list.pprev = &head->first;
-                    hook->list.lsm = "ksu";
                     *(void **)((char *)selected_entry + hook->hook_offset) = hook->replacement;
                     selected_slot = (void **)&head->first;
                     selected_origin = NULL;
@@ -374,6 +379,8 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
     /* 同上：先发布 original，再让槽位指向 replacement。 */
     hook->original = selected_origin;
 
+    /* 空链表分支要先让 hook->list 的内容对其他 CPU 可见，再发布 head->first */
+    smp_wmb();
     if (selected_origin) {
         pr_info("patch func addr\n");
         ret = ksu_lsm_hook_patch_slot(selected_slot, hook->replacement);
@@ -419,7 +426,12 @@ void ksu_lsm_unhook(struct ksu_lsm_hook *hook)
     slot = (void **)((char *)hook->entry + hook->hook_offset);
 #else
     if (hook->entry == &hook->list) {
-        slot = (void **)&hook->list.head->first;
+        /* pprev 指向 head->first，就是当初 patch 的那个槽位 */
+        if (!hook->list.list.pprev) {
+            mutex_unlock(&ksu_lsm_hook_lock);
+            return;
+        }
+        slot = (void **)hook->list.list.pprev;
         pr_info("unhook patch head->first\n");
     } else {
         slot = (void **)((char *)hook->entry + hook->hook_offset);

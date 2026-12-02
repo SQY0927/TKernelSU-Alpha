@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+﻿/* SPDX-License-Identifier: GPL-2.0-only */
 #if defined(__riscv)
 
 #include "../syscall_hook.h"
@@ -28,8 +28,18 @@ struct syscall_hook_entry {
 };
 
 static DEFINE_MUTEX(hooked_entries_lock);
-static struct syscall_hook_entry hooked_entries[16];
+static struct syscall_hook_entry hooked_entries[64];
 static int hooked_count = 0;
+
+int ksu_compat_syscall_table_hook(int nr, syscall_fn_t fn, syscall_fn_t *old)
+{
+    return -ENOSYS;
+}
+
+int ksu_compat_syscall_table_unhook(int nr)
+{
+    return -ENOSYS;
+}
 
 static int patch_syscall_table(int nr, syscall_fn_t fn)
 {
@@ -91,30 +101,35 @@ void ksu_syscall_table_hook(int nr, syscall_fn_t fn, syscall_fn_t *old)
 }
 
 // Restore syscall_table[nr] to its original value and remove from tracking list.
-void ksu_syscall_table_unhook(int nr)
+int ksu_syscall_table_unhook(int nr)
 {
     int i;
+    int ret;
 
     if (ksu_syscall_table == NULL)
-        return;
+        return -ENOENT;
     if (nr < 0 || nr >= __NR_syscalls)
-        return;
+        return -EINVAL;
 
     mutex_lock(&hooked_entries_lock);
 
     for (i = 0; i < hooked_count; i++) {
         if (hooked_entries[i].nr == nr) {
-            patch_syscall_table(nr, hooked_entries[i].orig);
-            // Remove entry by swapping with last
-            hooked_entries[i] = hooked_entries[--hooked_count];
+            ret = patch_syscall_table(nr, hooked_entries[i].orig);
+            if (!ret) {
+                hooked_entries[i] = hooked_entries[--hooked_count];
+                pr_info("unhooked syscall %d\n", nr);
+            } else {
+                pr_err("failed to unhook syscall %d: %d\n", nr, ret);
+            }
             mutex_unlock(&hooked_entries_lock);
-            pr_info("unhooked syscall %d\n", nr);
-            return;
+            return ret;
         }
     }
 
     mutex_unlock(&hooked_entries_lock);
     pr_warn("syscall %d not found in hooked entries\n", nr);
+    return -ENOENT;
 }
 
 static int __init ksu_find_ni_syscall_slots(int *out_slots, int max_slots)

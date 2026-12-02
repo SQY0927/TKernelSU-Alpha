@@ -1,4 +1,5 @@
 #include "feature/selinux_hide.h"
+#include "feature/hide_policy.h"
 #include <linux/err.h>
 #include <linux/fs.h>
 #include <linux/namei.h>
@@ -32,6 +33,8 @@ void on_post_fs_data(void)
     // Sanity check for safe mode only needs early-boot input samples.
     ksu_stop_input_hook_runtime();
     ksu_selinux_hide_handle_post_fs_data();
+    /* 规则表重载 + 审计表截断（重启归零）。 */
+    ksu_hide_on_post_fs_data();
     // retry forced features which failed at second stage
     ksu_feature_apply_forced();
 }

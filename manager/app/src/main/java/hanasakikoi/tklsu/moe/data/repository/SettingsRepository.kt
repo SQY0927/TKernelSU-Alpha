@@ -39,7 +39,7 @@ interface SettingsRepository {
     suspend fun queryFeatureStatus(feature: String): String
     suspend fun queryFeaturePersistValue(feature: String): Long?
     suspend fun queryFeatureValue(feature: String): Long?
-    fun applyFeatureToggle(feature: String, enabled: Boolean): Boolean
+    fun applyFeatureValue(feature: String, value: Long): Boolean
 
     suspend fun getKernelUmountStatus(): String
     fun isKernelUmountEnabled(): Boolean
@@ -76,5 +76,6 @@ interface SettingsRepository {
     fun isDefaultUmountModules(): Boolean
     fun setDefaultUmountModules(enabled: Boolean): Boolean
 
-    fun execKsudFeatureSave()
+    /** 返回 ksud 是否成功保存，失败时调用方应提示用户。 */
+    fun execKsudFeatureSave(): Boolean
 }

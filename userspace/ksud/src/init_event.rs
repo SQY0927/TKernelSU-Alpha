@@ -60,6 +60,8 @@ pub fn on_post_fs_data() -> Result<()> {
         if let Err(e) = crate::module::disable_all_modules() {
             warn!("disable all modules failed: {e}");
         }
+        // 安全模式不加载用户态规则；包括 forced feature 对应的 sepolicy_rules /
+        // domain_hide 规则也不会加载（内核仍会强制启用这些 feature）。
         return Ok(());
     }
 
@@ -101,9 +103,11 @@ pub fn on_post_fs_data() -> Result<()> {
     }
 
     // 固定路径允许清单：feature 默认开启时也要应用一次（配置里没有该 id 时
-    // init_features 不会触发 on_feature_applied）。
+    // init_features 不会触发 on_feature_applied）。安全模式不加载用户规则，
+    // 即使对应 feature 被 boot config forced，也只保留内核侧状态。
     if !is_safe_mode() {
         crate::feature::apply_sepolicy_rules_default_if_enabled();
+        crate::feature::apply_domain_hide_rules_default_if_enabled();
         crate::avclog::ensure_avclogd_running();
     }
 

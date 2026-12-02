@@ -75,17 +75,26 @@ pub fn apply_sepolies() -> Result<()> {
 
     let sepolicies =
         std::fs::read_dir(path).with_context(|| "profile sepolicy dir open failed.".to_string())?;
+    let mut applied = 0;
+    let mut failed = 0;
     for sepolicy in sepolicies {
         let Ok(sepolicy) = sepolicy else {
+            failed += 1;
             log::info!("profile sepolicy dir read failed.");
             continue;
         };
         let sepolicy = sepolicy.path();
-        if sepolicy::apply_file(&sepolicy).is_ok() {
-            log::info!("profile sepolicy applied: {}", sepolicy.display());
-        } else {
-            log::info!("profile sepolicy apply failed: {}", sepolicy.display());
+        match sepolicy::apply_file(&sepolicy) {
+            Ok(()) => {
+                applied += 1;
+                log::info!("profile sepolicy applied: {}", sepolicy.display());
+            }
+            Err(err) => {
+                failed += 1;
+                log::info!("profile sepolicy apply failed: {}: {err:#}", sepolicy.display());
+            }
         }
     }
+    log::info!("Profile sepolicy: {applied} file(s) succeeded, {failed} failed");
     Ok(())
 }

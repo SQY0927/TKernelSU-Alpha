@@ -121,7 +121,17 @@ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
 
     if (magic1 == KSU_INSTALL_MAGIC1 && magic2 == KSU_INSTALL_MAGIC2) {
         struct ksu_install_fd_tw *tw;
-        unsigned long arg4 = (unsigned long)PT_REGS_SYSCALL_PARM4(real_regs);
+        unsigned long arg4;
+
+        /*
+         * 只给 root / shell / 管理器 / ksu 域安装驱动 fd。普通 app 触发该魔数
+         * 时直接忽略（不写回 fd、不安装），避免“reboot 魔数 + GET_INFO”
+         * 成为零权限的 root 探测通道。管理器的 fd 由 setresuid 路径安装。
+         */
+        if (!ksu_supercall_source_trusted())
+            return 0;
+
+        arg4 = (unsigned long)PT_REGS_SYSCALL_PARM4(real_regs);
 
         tw = kzalloc(sizeof(*tw), GFP_ATOMIC);
         if (!tw)
