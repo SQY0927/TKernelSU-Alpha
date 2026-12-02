@@ -48,6 +48,21 @@ static DEFINE_SPINLOCK(ksu_readdir_lock);
 
 typedef int (*ksu_iterate_fn)(struct file *, struct dir_context *);
 
+/*
+ * filldir 回调在不同内核上不一样：
+ *   5.10–6.x：int 返回，dir_emit 用 "actor(...) == 0" 判定继续；
+ *   较新内核：bool 返回，dir_emit 直接把 actor 结果当返回值。
+ * 用成员类型推导返回值类型，避免写死版本边界；继续值也按类型选择。
+ */
+typedef typeof(((struct dir_context *)0)->actor((struct dir_context *)0, (const char *)0, 0,
+                                                (loff_t)0, (u64)0, 0U)) ksu_filldir_ret_t;
+
+static ksu_filldir_ret_t ksu_dir_continue(void)
+{
+    return __builtin_types_compatible_p(ksu_filldir_ret_t, bool) ? (ksu_filldir_ret_t)1
+                                                                 : (ksu_filldir_ret_t)0;
+}
+
 static ksu_iterate_fn ksu_orig_root_iterate;
 static ksu_iterate_fn *ksu_root_iterate_slot;
 
@@ -61,9 +76,9 @@ static noinline int __nocfi ksu_call_iterate(ksu_iterate_fn iterate, struct file
     return iterate(file, ctx);
 }
 
-static noinline bool __nocfi ksu_call_actor(filldir_t actor, struct dir_context *ctx,
-                                            const char *name, int namlen, loff_t offset, u64 ino,
-                                            unsigned int d_type)
+static noinline ksu_filldir_ret_t __nocfi ksu_call_actor(filldir_t actor, struct dir_context *ctx,
+                                                         const char *name, int namlen,
+                                                         loff_t offset, u64 ino, unsigned int d_type)
 {
     return actor(ctx, name, namlen, offset, ino, d_type);
 }
@@ -86,8 +101,8 @@ static bool ksu_name_is_hidden_pid(const char *name, size_t len)
     return ksu_domain_hide_proc_pid_hidden((pid_t)nr);
 }
 
-static bool ksu_root_actor(struct dir_context *ctx, const char *name, int namlen, loff_t offset,
-                           u64 ino, unsigned int d_type)
+static ksu_filldir_ret_t ksu_root_actor(struct dir_context *ctx, const char *name, int namlen,
+                                        loff_t offset, u64 ino, unsigned int d_type)
 {
     struct ksu_readdir_tramp *tramp = NULL;
     filldir_t orig;
@@ -102,14 +117,14 @@ static bool ksu_root_actor(struct dir_context *ctx, const char *name, int namlen
     }
     /* 找不到对应槽位时理论不可达；跳过该条而不是调用错误函数 */
     if (!tramp)
-        return true;
+        return ksu_dir_continue();
 
     if (namlen > 0 && ksu_name_is_hidden_pid(name, (size_t)namlen))
-        return true; /* 隐藏：不交给原 actor，迭代继续 */
+        return ksu_dir_continue(); /* 隐藏：不交给原 actor，迭代继续 */
 
     /* /proc/sched_debug 会打印 runnable task 的 comm+pid，连同目录项一起隐藏 */
     if (namlen == 11 && !memcmp(name, "sched_debug", 11))
-        return true;
+        return ksu_dir_continue();
 
     orig = READ_ONCE(tramp->orig_actor);
     return ksu_call_actor(orig, ctx, name, namlen, offset, ino, d_type);
@@ -176,15 +191,18 @@ void __init ksu_readdir_hide_init(void)
 {
     const struct ksu_hide_symbols *syms = ksu_hide_symbols();
     struct file_operations *ops;
+    unsigned long addr = syms->proc_root_operations;
     ksu_iterate_fn cur;
     ksu_iterate_fn fn = ksu_root_iterate;
 
-    if (!syms->proc_root_operations) {
-        pr_warn("readdir_hide: proc_root_operations not found, skipped\n");
+    if (!addr)
+        addr = ksu_lookup_fops_by_path("/proc");
+    if (!addr) {
+        pr_err("readdir_hide: proc root file_operations unavailable\n");
         return;
     }
 
-    ops = (struct file_operations *)syms->proc_root_operations;
+    ops = (struct file_operations *)addr;
     if (!ops->iterate_shared) {
         pr_warn("readdir_hide: iterate_shared missing, skipped\n");
         return;

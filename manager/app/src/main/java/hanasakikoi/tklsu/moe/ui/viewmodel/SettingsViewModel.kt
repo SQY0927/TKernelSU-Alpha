@@ -18,6 +18,12 @@ import hanasakikoi.tklsu.moe.R
 import hanasakikoi.tklsu.moe.data.repository.SettingsRepository
 import hanasakikoi.tklsu.moe.data.repository.SettingsRepositoryImpl
 import hanasakikoi.tklsu.moe.ksuApp
+import hanasakikoi.tklsu.moe.ui.screen.settings.FEATURE_DOMAIN_HIDE
+import hanasakikoi.tklsu.moe.ui.screen.settings.FEATURE_HIDE_AUDIT
+import hanasakikoi.tklsu.moe.ui.screen.settings.FEATURE_HIDE_DMESG
+import hanasakikoi.tklsu.moe.ui.screen.settings.FEATURE_HIDE_FILE
+import hanasakikoi.tklsu.moe.ui.screen.settings.FEATURE_HIDE_PROC
+import hanasakikoi.tklsu.moe.ui.screen.settings.FEATURE_HIDE_PROBE
 import hanasakikoi.tklsu.moe.ui.screen.settings.FEATURE_SEPOLICY_RULES
 import hanasakikoi.tklsu.moe.ui.screen.settings.FEATURE_SU_COMPAT_PATH_FACCESSAT
 import hanasakikoi.tklsu.moe.ui.screen.settings.FEATURE_SU_COMPAT_PATH_FACCESSAT2
@@ -81,7 +87,7 @@ class SettingsViewModel(
             val isSuEnabled = if (suCompatStatus == "forced") {
                 repo.isSuEnabled()
             } else {
-                repo.getSuCompatPersistValue() ?: if (repo.isSuEnabled()) 1L else 0L
+                (repo.getSuCompatPersistValue() ?: if (repo.isSuEnabled()) 1L else 0L) != 0L
             }
             val statx = loadPathEntrance(FEATURE_SU_COMPAT_PATH_STATX)
             val faccessat = loadPathEntrance(FEATURE_SU_COMPAT_PATH_FACCESSAT)

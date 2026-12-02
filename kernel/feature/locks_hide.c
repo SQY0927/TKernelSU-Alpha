@@ -138,13 +138,15 @@ void __init ksu_locks_hide_init(void)
     struct seq_operations *ops;
     ksu_show_fn cur;
     ksu_show_fn fn = ksu_hooked_locks_show;
+    unsigned long addr = syms->locks_seq_operations ? syms->locks_seq_operations
+                                                    : syms->locks_seq_ops;
 
-    if (!syms->locks_seq_operations) {
-        pr_warn("locks_hide: locks_seq_operations not found, skipped\n");
+    if (!addr) {
+        pr_err("locks_hide: locks seq_operations not found\n");
         return;
     }
 
-    ops = (struct seq_operations *)syms->locks_seq_operations;
+    ops = (struct seq_operations *)addr;
     if (!ksu_ops_is_sane(ops)) {
         pr_warn("locks_hide: seq_operations layout mismatch, skipped\n");
         return;

@@ -40,6 +40,15 @@
 #define APP_HIDE_PATH_LEN (sizeof(APP_HIDE_PATH) - 1)
 #define APP_HIDE_MAX_COMP 10
 
+/*
+ * x86_64 的 gki_defconfig 打开 -Wframe-larger-than=2048 且 -Werror。
+ * PATH_MAX(4096) 的栈缓冲会把帧撑爆，这里缩到 1KB：隐藏目标的解析路径
+ * 都很短；用户态超长路径只按头部组件判定（绝对路径）或直接放行（相对
+ * 路径），最终由 LSM 侧按解析后的 dentry 路径兜底，不会形成泄漏。
+ */
+#define KSU_APP_HIDE_PATH_BUF 1024U
+#define KSU_APP_HIDE_USER_BUF 512U
+
 struct app_hide_comp {
     const char *p;
     size_t len;
@@ -135,7 +144,7 @@ static bool app_hide_comp_prefix(const struct app_hide_comp *c, const char *s)
  * 返回命中的对象名（规则表/审计表用），未命中返回 NULL。
  * kmsg 属于 dmesg 类别，其余都属于 file 类别。
  */
-static const char *app_hide_normalized_path_obj(const char *path)
+static noinline const char *app_hide_normalized_path_obj(const char *path)
 {
     struct app_hide_comp c[APP_HIDE_MAX_COMP];
     size_t n = app_hide_components(path, c, APP_HIDE_MAX_COMP);
@@ -203,7 +212,7 @@ static bool app_hide_should_hide_obj(const char *obj, const char *op)
 
 static const char *app_hide_path_obj(const struct path *path)
 {
-    char buf[PATH_MAX];
+    char buf[KSU_APP_HIDE_PATH_BUF];
     const char *raw;
 
     if (!path || !path->dentry)
@@ -227,7 +236,7 @@ bool ksu_app_domain_hide_inode_hidden(struct inode *inode)
 
     count = ksu_domain_hide_get_aliases(inode, aliases, ARRAY_SIZE(aliases));
     for (i = 0; i < count && !hidden; i++) {
-        char buf[PATH_MAX];
+        char buf[KSU_APP_HIDE_PATH_BUF];
         const char *raw = dentry_path_raw(aliases[i], buf, sizeof(buf));
 
         if (!IS_ERR(raw)) {
@@ -275,7 +284,7 @@ static bool app_hide_pid_name_hidden(const char *name, size_t len)
  * 规范化用户态字符串后判断是否为 /proc/<pid>（pid 属于 ksu 域）。
  * 处理 . / .. / 多重斜杠，与 /data/adb 的判定方式保持一致。
  */
-static bool app_hide_normalized_proc_pid_hidden(const char *path)
+static noinline bool app_hide_normalized_proc_pid_hidden(const char *path)
 {
     struct app_hide_comp c[APP_HIDE_MAX_COMP];
     size_t n = app_hide_components(path, c, APP_HIDE_MAX_COMP);
@@ -326,7 +335,7 @@ static bool app_hide_proc_root_file_hidden(const struct path *path)
 }
 
 /* dfd 已确认在 procfs 上：相对路径首段就是根目录文件名 */
-static bool app_hide_proc_root_name_hidden(const char *path)
+static noinline bool app_hide_proc_root_name_hidden(const char *path)
 {
     struct app_hide_comp c[APP_HIDE_MAX_COMP];
     size_t n = app_hide_components(path, c, APP_HIDE_MAX_COMP);
@@ -342,11 +351,11 @@ static bool app_hide_proc_root_name_hidden(const char *path)
  */
 static bool app_hide_user_path_match(int dfd, const char __user *filename_user)
 {
-    char user_path[PATH_MAX];
+    char user_path[KSU_APP_HIDE_USER_BUF];
     long len;
     struct path base;
     const char *base_path;
-    char base_buf[PATH_MAX];
+    char base_buf[KSU_APP_HIDE_PATH_BUF];
     size_t base_len, user_len;
     const char *obj;
     bool hidden;
@@ -360,18 +369,24 @@ static bool app_hide_user_path_match(int dfd, const char __user *filename_user)
      * 形成可绕过隐藏的口子。这里在进程上下文，允许缺页/睡眠。
      */
     len = strncpy_from_user(user_path, filename_user, sizeof(user_path) - 1);
-    if (len < 0 || len >= (long)sizeof(user_path) - 1)
+    if (len < 0)
         return false;
 
     if (user_path[0] == '/') {
+        /*
+         * 绝对路径被截断只影响尾部，头部组件仍完整，可以直接判定；
+         * 相对路径被截断则无法可靠拼接，交给 LSM 侧的 dentry 路径兜底。
+         */
         obj = app_hide_normalized_path_obj(user_path);
         return app_hide_should_hide_obj(obj, "access") ||
                app_hide_normalized_proc_pid_hidden(user_path);
     }
+    if (len >= (long)sizeof(user_path) - 1)
+        return false;
 
     if (dfd == AT_FDCWD) {
-        if (get_fs_pwd(current->fs, &base))
-            return false;
+        /* get_fs_pwd() 在所有目标内核里都返回 void，current->fs 必然存在 */
+        get_fs_pwd(current->fs, &base);
     } else {
         struct fd f = fdget(dfd);
 
@@ -489,7 +504,7 @@ out:
 enum ksu_app_hide_dir ksu_app_domain_hide_dir_kind(unsigned int fd)
 {
     struct fd f = fdget(fd);
-    char buf[PATH_MAX];
+    char buf[KSU_APP_HIDE_PATH_BUF];
     const char *raw;
     const char *obj;
     enum ksu_app_hide_dir kind = KSU_APP_HIDE_DIR_NONE;
@@ -640,7 +655,7 @@ static long __nocfi app_hide_readlinkat(const struct pt_regs *regs)
     ret = app_hide_orig_readlinkat(regs);
     if (ret > 0 && !ksu_hide_source_exempt() &&
         app_hide_readlink_result_hidden(dfd, filename, user_buf, ret)) {
-        clear_user(user_buf, (size_t)ret);
+        (void)clear_user(user_buf, (size_t)ret);
         return -ENOENT;
     }
     return ret;
@@ -658,7 +673,7 @@ static long __nocfi app_hide_readlink(const struct pt_regs *regs)
     ret = app_hide_orig_readlink(regs);
     if (ret > 0 && !ksu_hide_source_exempt() &&
         app_hide_readlink_result_hidden(AT_FDCWD, filename, user_buf, ret)) {
-        clear_user(user_buf, (size_t)ret);
+        (void)clear_user(user_buf, (size_t)ret);
         return -ENOENT;
     }
     return ret;
@@ -794,7 +809,7 @@ static long __nocfi app_hide_compat_readlinkat(const struct pt_regs *regs)
     ret = app_hide_orig_compat_readlinkat(regs);
     if (ret > 0 && !ksu_hide_source_exempt() &&
         app_hide_readlink_result_hidden(dfd, filename, user_buf, ret)) {
-        clear_user(user_buf, (size_t)ret);
+        (void)clear_user(user_buf, (size_t)ret);
         return -ENOENT;
     }
     return ret;
@@ -811,7 +826,7 @@ static long __nocfi app_hide_compat_readlink(const struct pt_regs *regs)
     ret = app_hide_orig_compat_readlink(regs);
     if (ret > 0 && !ksu_hide_source_exempt() &&
         app_hide_readlink_result_hidden(AT_FDCWD, filename, user_buf, ret)) {
-        clear_user(user_buf, (size_t)ret);
+        (void)clear_user(user_buf, (size_t)ret);
         return -ENOENT;
     }
     return ret;
@@ -849,7 +864,7 @@ static long __nocfi app_hide_compat_readdir(const struct pt_regs *regs)
             return -EFAULT;
         if (!ksu_domain_hide_dirent_name_hidden(fd, name, head.d_namlen))
             return ret;
-        clear_user(dirp, sizeof(head) + head.d_namlen + 1);
+        (void)clear_user(dirp, sizeof(head) + head.d_namlen + 1);
     }
 }
 #endif

@@ -35,7 +35,7 @@ fn get_version() -> (u32, String) {
     let name = lines.next().map(str::trim).filter(|name| !name.is_empty());
     match (code.filter(|code| *code > 0), name) {
         (Some(code), Some(name)) => (code, name.to_string()),
-        (code, name) => {
+        (code, _name) => {
             let reason = if code.is_none() {
                 "versionCode is not a positive integer"
             } else {

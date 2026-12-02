@@ -9,6 +9,9 @@
  * 只跑一次，运行期零 kallsyms。
  */
 
+#include <linux/err.h>
+#include <linux/fcntl.h>
+#include <linux/fs.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/printk.h>
@@ -24,6 +27,27 @@ static struct ksu_hide_symbols hide_syms;
 const struct ksu_hide_symbols *ksu_hide_symbols(void)
 {
     return &hide_syms;
+}
+
+/*
+ * 路径兜底：/proc/self/{maps,smaps,children,mount*} 这类 per-pid 条目在
+ * fs/proc/base.c 里直接把 fops 赋给 inode->i_fop，因此打开后能拿到真正的
+ * file_operations；/proc 根目录也同理。只有符号解析失败时才会调用。
+ */
+unsigned long ksu_lookup_fops_by_path(const char *path)
+{
+    struct file *f;
+    unsigned long ops = 0;
+
+    if (!path)
+        return 0;
+    f = filp_open(path, O_RDONLY | O_NONBLOCK, 0);
+    if (IS_ERR(f))
+        return 0;
+    if (f->f_op)
+        ops = (unsigned long)f->f_op;
+    filp_close(f, NULL);
+    return ops;
 }
 
 void __init ksu_hide_syms_init(void)
@@ -43,6 +67,10 @@ void __init ksu_hide_syms_init(void)
         "saved_command_line",
         "saved_boot_config",
         "init_uts_ns",
+        "proc_pid_maps_operations",
+        "proc_pid_smaps_operations",
+        "proc_tid_children_operations",
+        "locks_seq_ops",
     };
     unsigned long addrs[ARRAY_SIZE(names)] = { 0 };
     int ret;
@@ -67,6 +95,10 @@ void __init ksu_hide_syms_init(void)
     hide_syms.saved_command_line = addrs[11];
     hide_syms.saved_boot_config = addrs[12];
     hide_syms.init_uts_ns = addrs[13];
+    hide_syms.proc_pid_maps_operations = addrs[14];
+    hide_syms.proc_pid_smaps_operations = addrs[15];
+    hide_syms.proc_tid_children_operations = addrs[16];
+    hide_syms.locks_seq_ops = addrs[17];
 
     pr_info("hide_syms: resolved %d/%zu symbols\n", ret, ARRAY_SIZE(names));
 }

@@ -2,6 +2,11 @@ name: Release
 on:
   workflow_dispatch:
 
+# softprops/action-gh-release needs write access; the repo default token may
+# be read-only.
+permissions:
+  contents: write
+
 jobs:
   build-manager:
     uses: ./.github/workflows/build-manager.yml

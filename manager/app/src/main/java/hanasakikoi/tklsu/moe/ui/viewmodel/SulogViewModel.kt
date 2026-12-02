@@ -82,7 +82,7 @@ class SulogViewModel(
                 val sulogStatus = repo.getSulogStatus()
                 val isSulogEnabled = when {
                     sulogStatus == "forced" -> repo.getSulogValue() == 1L
-                    else -> repo.getSulogPersistValue() ?: (repo.getSulogValue() == 1L)
+                    else -> (repo.getSulogPersistValue() ?: if (repo.getSulogValue() == 1L) 1L else 0L) != 0L
                 }
                 val files = listSulogFiles()
                 currentCoroutineContext().ensureActive()

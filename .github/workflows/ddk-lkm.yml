@@ -72,7 +72,7 @@ jobs:
         EXPECTED_SIZE: ${{ inputs.expected_size }}
         EXPECTED_HASH: ${{ inputs.expected_hash }}
       run: |
-        git config --global --add safe.directory /__w/KernelSU/KernelSU
+        git config --global --add safe.directory "${GITHUB_WORKSPACE:-$PWD}"
 
         cd kernel
 
@@ -114,6 +114,7 @@ jobs:
       with:
         name: aarch64-${{ inputs.kmi }}-lkm
         path: /github/workspace/out/aarch64/${{ inputs.kmi }}_kernelsu.ko
+        if-no-files-found: error
 
     - name: Build kernelsu.ko for x64
       env:
@@ -198,6 +199,7 @@ jobs:
       with:
         name: x86_64-${{ inputs.kmi }}-lkm
         path: /github/workspace/out/x86_64/${{ inputs.kmi }}_kernelsu.ko
+        if-no-files-found: error
 
     # Only android14-6.1 has RISC-V GKI support in the Android common kernel
     # (build.config.gki.riscv64 plus arch/riscv gki configs).  Other KMIs have
@@ -316,3 +318,4 @@ jobs:
       with:
         name: riscv64-${{ inputs.kmi }}-lkm
         path: /github/workspace/out/riscv64/${{ inputs.kmi }}_kernelsu.ko
+        if-no-files-found: error

@@ -24,10 +24,22 @@ struct ksu_hide_symbols {
     unsigned long saved_command_line;
     unsigned long saved_boot_config;
     unsigned long init_uts_ns;
+    /* 备用入口：priv 静态 seq_operations 解析不到时改用全局 fops 的 .open */
+    unsigned long proc_pid_maps_operations;
+    unsigned long proc_pid_smaps_operations;
+    unsigned long proc_tid_children_operations;
+    /* /proc/locks 的 seq_operations 可能被改名，保留一个旧名别名 */
+    unsigned long locks_seq_ops;
 };
 
 /* 必须在各隐藏特性 init 之前调用一次；失败时各字段为 0，特性自行降级 */
 void __init ksu_hide_syms_init(void);
 const struct ksu_hide_symbols *ksu_hide_symbols(void);
+
+/*
+ * 符号解析不到时的兜底：打开一次真实路径，取 file->f_op。
+ * 只应在 init 阶段、且对应符号为 0 时调用（内核上下文可 sleep）。
+ */
+unsigned long ksu_lookup_fops_by_path(const char *path);
 
 #endif

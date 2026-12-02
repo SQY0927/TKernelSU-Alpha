@@ -359,6 +359,7 @@ static int hide_load_rule_file(struct hide_rule_table *t, enum ksu_hide_cat cat,
                                unsigned int *count)
 {
     char *buf = NULL;
+    char *line;
     size_t len = 0;
     size_t i;
     int ret;
@@ -370,8 +371,6 @@ static int hide_load_rule_file(struct hide_rule_table *t, enum ksu_hide_cat cat,
         return ret;
 
     for (i = 0; i < len; i++) {
-        char *line;
-
         if (buf[i] == '\r')
             buf[i] = '\0';
         if (buf[i] != '\n')
@@ -465,6 +464,12 @@ static bool hide_policy_running;
 static struct delayed_work hide_audit_work;
 /* 串行化“延迟落盘”和“开机截断”，避免截断后又被旧缓冲覆盖。 */
 static DEFINE_MUTEX(hide_audit_io_lock);
+/*
+ * 32 条 × 64 字节 = 2KB，放在 hide_audit_flush() 的栈上会超过 x86_64
+ * gki_defconfig 的 -Wframe-larger-than=2048；flush 只在 hide_audit_io_lock
+ * 下执行，用文件级静态缓冲即可，行为不变。
+ */
+static struct hide_audit_entry hide_audit_drain[KSU_HIDE_AUDIT_DRAIN];
 
 static void hide_audit_copy(char *dst, size_t size, const char *src)
 {
@@ -534,7 +539,6 @@ static int hide_append_file(const char *path, const char *buf, size_t len)
 
 static void hide_audit_flush(struct work_struct *work)
 {
-    struct hide_audit_entry ent[KSU_HIDE_AUDIT_DRAIN];
     char *buf[KSU_HIDE_CAT_MAX] = { NULL };
     size_t len[KSU_HIDE_CAT_MAX] = { 0 };
     unsigned int n = 0;
@@ -556,13 +560,13 @@ static void hide_audit_flush(struct work_struct *work)
 
     spin_lock_irqsave(&hide_audit.lock, flags);
     while (n < KSU_HIDE_AUDIT_DRAIN && hide_audit.tail != hide_audit.head) {
-        ent[n++] = hide_audit.ent[hide_audit.tail];
+        hide_audit_drain[n++] = hide_audit.ent[hide_audit.tail];
         hide_audit.tail = (hide_audit.tail + 1) % KSU_HIDE_AUDIT_RING;
     }
     spin_unlock_irqrestore(&hide_audit.lock, flags);
 
     for (i = 0; i < n; i++) {
-        enum ksu_hide_cat cat = (enum ksu_hide_cat)ent[i].cat;
+        enum ksu_hide_cat cat = (enum ksu_hide_cat)hide_audit_drain[i].cat;
         size_t remain;
         int written;
 
@@ -576,8 +580,9 @@ static void hide_audit_flush(struct work_struct *work)
         remain = KSU_HIDE_AUDIT_BUF - len[cat];
         written = scnprintf(buf[cat] + len[cat], remain,
                             "%llu uid=%u pid=%d cat=%s obj=%s op=%s comm=%s\n",
-                            ent[i].ts, ent[i].uid, ent[i].pid, hide_cat_names[cat],
-                            ent[i].obj, ent[i].op, ent[i].comm);
+                            hide_audit_drain[i].ts, hide_audit_drain[i].uid, hide_audit_drain[i].pid,
+                            hide_cat_names[cat], hide_audit_drain[i].obj, hide_audit_drain[i].op,
+                            hide_audit_drain[i].comm);
         if (written > 0 && (size_t)written < remain)
             len[cat] += (size_t)written;
     }

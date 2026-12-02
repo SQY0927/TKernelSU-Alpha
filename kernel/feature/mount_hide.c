@@ -216,12 +216,31 @@ static int __nocfi ksu_install_filter(struct file *file, ksu_show_fn expected, k
     return 0;
 }
 
+/* show 符号解析不到时，从本次 open 的 proc_mounts 里捕获原始 show */
+static void ksu_capture_show(struct file *file, ksu_show_fn *orig)
+{
+    struct seq_file *m;
+    struct ksu_proc_mounts *p;
+
+    if (!orig || *orig || !file)
+        return;
+    m = file->private_data;
+    if (!m || !m->private)
+        return;
+    p = (struct ksu_proc_mounts *)m->private;
+    if (p->show)
+        *orig = p->show;
+}
+
 static int __nocfi ksu_mounts_open(struct inode *inode, struct file *file)
 {
     int ret = ksu_orig_mounts_open(inode, file);
 
-    if (!ret && ksu_should_hide_mount_view())
-        ksu_install_filter(file, ksu_orig_show_vfsmnt, ksu_show_vfsmnt);
+    if (!ret && ksu_should_hide_mount_view()) {
+        ksu_capture_show(file, &ksu_orig_show_vfsmnt);
+        if (ksu_orig_show_vfsmnt)
+            ksu_install_filter(file, ksu_orig_show_vfsmnt, ksu_show_vfsmnt);
+    }
     return ret;
 }
 
@@ -229,8 +248,11 @@ static int __nocfi ksu_mountinfo_open(struct inode *inode, struct file *file)
 {
     int ret = ksu_orig_mountinfo_open(inode, file);
 
-    if (!ret && ksu_should_hide_mount_view())
-        ksu_install_filter(file, ksu_orig_show_mountinfo, ksu_show_mountinfo);
+    if (!ret && ksu_should_hide_mount_view()) {
+        ksu_capture_show(file, &ksu_orig_show_mountinfo);
+        if (ksu_orig_show_mountinfo)
+            ksu_install_filter(file, ksu_orig_show_mountinfo, ksu_show_mountinfo);
+    }
     return ret;
 }
 
@@ -238,8 +260,11 @@ static int __nocfi ksu_mountstats_open(struct inode *inode, struct file *file)
 {
     int ret = ksu_orig_mountstats_open(inode, file);
 
-    if (!ret && ksu_should_hide_mount_view())
-        ksu_install_filter(file, ksu_orig_show_vfsstat, ksu_show_vfsstat);
+    if (!ret && ksu_should_hide_mount_view()) {
+        ksu_capture_show(file, &ksu_orig_show_vfsstat);
+        if (ksu_orig_show_vfsstat)
+            ksu_install_filter(file, ksu_orig_show_vfsstat, ksu_show_vfsstat);
+    }
     return ret;
 }
 
@@ -288,26 +313,38 @@ static void ksu_mount_hide_unhook(void)
 static int __init ksu_mount_hide_enable(void)
 {
     const struct ksu_hide_symbols *syms = ksu_hide_symbols();
+    unsigned long fops_mounts = syms->proc_mounts_operations;
+    unsigned long fops_mountinfo = syms->proc_mountinfo_operations;
+    unsigned long fops_mountstats = syms->proc_mountstats_operations;
 
-    if (!syms->show_vfsmnt || !syms->show_mountinfo || !syms->show_vfsstat ||
-        !syms->proc_mounts_operations || !syms->proc_mountinfo_operations ||
-        !syms->proc_mountstats_operations) {
-        pr_err("mount_hide: symbols unresolved, skipped\n");
+    /* 符号解析不到时按真实路径取 file_operations（仅 init 阶段，可 sleep） */
+    if (!fops_mounts)
+        fops_mounts = ksu_lookup_fops_by_path("/proc/self/mounts");
+    if (!fops_mountinfo)
+        fops_mountinfo = ksu_lookup_fops_by_path("/proc/self/mountinfo");
+    if (!fops_mountstats)
+        fops_mountstats = ksu_lookup_fops_by_path("/proc/self/mountstats");
+    if (!fops_mounts || !fops_mountinfo || !fops_mountstats) {
+        pr_err("mount_hide: file_operations unavailable\n");
         return -ENOENT;
     }
 
+    /*
+     * show 函数解析不到也不影响功能：第一次 open 时从 proc_mounts->show
+     * 现场捕获原始指针（见 ksu_capture_show）。
+     */
     ksu_orig_show_vfsmnt = (ksu_show_fn)syms->show_vfsmnt;
     ksu_orig_show_mountinfo = (ksu_show_fn)syms->show_mountinfo;
     ksu_orig_show_vfsstat = (ksu_show_fn)syms->show_vfsstat;
 
     /* 三个文件必须同时成功，否则视图不一致本身就是指纹 */
-    if (ksu_patch_open((struct file_operations *)syms->proc_mounts_operations, ksu_mounts_open,
+    if (ksu_patch_open((struct file_operations *)fops_mounts, ksu_mounts_open,
                        &ksu_mounts_open_slot, &ksu_orig_mounts_open, "proc_mounts_operations"))
         return -EFAULT;
-    if (ksu_patch_open((struct file_operations *)syms->proc_mountinfo_operations, ksu_mountinfo_open,
+    if (ksu_patch_open((struct file_operations *)fops_mountinfo, ksu_mountinfo_open,
                        &ksu_mountinfo_open_slot, &ksu_orig_mountinfo_open, "proc_mountinfo_operations"))
         goto fail;
-    if (ksu_patch_open((struct file_operations *)syms->proc_mountstats_operations, ksu_mountstats_open,
+    if (ksu_patch_open((struct file_operations *)fops_mountstats, ksu_mountstats_open,
                        &ksu_mountstats_open_slot, &ksu_orig_mountstats_open, "proc_mountstats_operations"))
         goto fail;
 

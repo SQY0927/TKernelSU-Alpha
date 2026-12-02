@@ -250,7 +250,7 @@ static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
      * 上下文一律放行给原始实现，由策略决定。
      */
     if (name && (!strcmp(name, "current") || !strcmp(name, "exec")) &&
-        domain_hide_source_is_app()) {
+        ksu_domain_hide_source_is_app()) {
         u32 guard_sid = 0;
         size_t guard_len = size;
 

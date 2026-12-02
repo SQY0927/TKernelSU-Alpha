@@ -41,6 +41,13 @@
 #include "selinux/selinux.h"
 
 #define KSU_GETDENTS_PREALLOC_MAX (1024U * 1024U)
+/*
+ * x86_64 的 gki_defconfig 打开 -Wframe-larger-than=2048 且 -Werror，栈上的
+ * PATH_MAX(4096) 缓冲会直接编译失败。隐藏目标（/proc/<pid>、/data/adb、
+ * 系统 ksu 二进制、/sys/module、/sys/kernel/btf）解析后的路径都远短于此；
+ * 超长路径由 syscall 侧的用户态字符串判定兜底，不会形成泄漏。
+ */
+#define KSU_HIDE_PATH_BUF 1024U
 /* selinuxfs 超级块 magic（security/selinux/selinuxfs.c，未导出） */
 #define KSU_SELINUXFS_MAGIC 0xf97cff8c
 /* 5.10 等内核只把 PROC_ROOT_INO 放在 fs/proc/internal.h，这里补一个兜底 */
@@ -287,15 +294,26 @@ static int domain_hide_task_kill(struct task_struct *p, struct kernel_siginfo *i
 typedef int (*domain_hide_inode_permission_fn)(struct inode *, int);
 static int domain_hide_inode_permission(struct inode *inode, int mask);
 
+/*
+ * inode_setattr 的 LSM 签名跨版本不一致：
+ *   5.10–6.6 : int (struct dentry *, struct iattr *)
+ *   6.12+    : int (struct mnt_idmap *, struct dentry *, struct iattr *)
+ * 个别厂商树可能用 user_namespace 版本。三个 shim 都定义出来，init 时按
+ * 成员真实类型选择，避免写死版本边界。
+ */
+struct mnt_idmap;
+struct user_namespace;
+
 typedef typeof(((union security_list_options *)0)->inode_setattr) domain_hide_inode_setattr_fn;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
-static int domain_hide_inode_setattr(struct mnt_idmap *idmap, struct dentry *dentry, struct iattr *attr);
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-static int domain_hide_inode_setattr(struct user_namespace *mnt_userns, struct dentry *dentry,
-                                     struct iattr *attr);
-#else
-static int domain_hide_inode_setattr(struct dentry *dentry, struct iattr *attr);
-#endif
+typedef int (*domain_hide_setattr_plain_fn)(struct dentry *, struct iattr *);
+typedef int (*domain_hide_setattr_ns_fn)(struct user_namespace *, struct dentry *, struct iattr *);
+typedef int (*domain_hide_setattr_idmap_fn)(struct mnt_idmap *, struct dentry *, struct iattr *);
+
+static int domain_hide_inode_setattr_plain(struct dentry *dentry, struct iattr *attr);
+static int domain_hide_inode_setattr_ns(struct user_namespace *mnt_userns, struct dentry *dentry,
+                                        struct iattr *attr);
+static int domain_hide_inode_setattr_idmap(struct mnt_idmap *idmap, struct dentry *dentry,
+                                           struct iattr *attr);
 
 typedef int (*domain_hide_inode_getattr_fn)(const struct path *);
 static int domain_hide_inode_getattr(const struct path *path);
@@ -321,7 +339,7 @@ static struct ksu_lsm_hook domain_hide_kill_hook =
 static struct ksu_lsm_hook domain_hide_inode_permission_hook =
     KSU_LSM_HOOK_INIT(inode_permission, "selinux_inode_permission", domain_hide_inode_permission, 0);
 static struct ksu_lsm_hook domain_hide_inode_setattr_hook =
-    KSU_LSM_HOOK_INIT(inode_setattr, "selinux_inode_setattr", domain_hide_inode_setattr, 0);
+    KSU_LSM_HOOK_INIT(inode_setattr, "selinux_inode_setattr", domain_hide_inode_setattr_plain, 0);
 static struct ksu_lsm_hook domain_hide_inode_getattr_hook =
     KSU_LSM_HOOK_INIT(inode_getattr, "selinux_inode_getattr", domain_hide_inode_getattr, 0);
 static struct ksu_lsm_hook domain_hide_file_permission_hook =
@@ -359,29 +377,38 @@ static int domain_hide_inode_permission(struct inode *inode, int mask)
 
 /*
  * chmod/chown/truncate/utimensat 这类路径只有 dentry（可能不经过
- * inode_permission），统一在这里按路径判定。
+ * inode_permission），统一在这里按路径判定。三个签名变体共享同一判定。
  */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
-static int domain_hide_inode_setattr(struct mnt_idmap *idmap, struct dentry *dentry, struct iattr *attr)
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-static int domain_hide_inode_setattr(struct user_namespace *mnt_userns, struct dentry *dentry,
-                                     struct iattr *attr)
-#else
-static int domain_hide_inode_setattr(struct dentry *dentry, struct iattr *attr)
-#endif
+static int domain_hide_inode_setattr_plain(struct dentry *dentry, struct iattr *attr)
 {
-    domain_hide_inode_setattr_fn original =
-        (domain_hide_inode_setattr_fn)domain_hide_inode_setattr_hook.original;
+    domain_hide_setattr_plain_fn original =
+        (domain_hide_setattr_plain_fn)domain_hide_inode_setattr_hook.original;
 
     if (proc_dentry_hidden(dentry))
         return -ENOENT;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
-    return original(idmap, dentry, attr);
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-    return original(mnt_userns, dentry, attr);
-#else
     return original(dentry, attr);
-#endif
+}
+
+static int domain_hide_inode_setattr_ns(struct user_namespace *mnt_userns, struct dentry *dentry,
+                                        struct iattr *attr)
+{
+    domain_hide_setattr_ns_fn original =
+        (domain_hide_setattr_ns_fn)domain_hide_inode_setattr_hook.original;
+
+    if (proc_dentry_hidden(dentry))
+        return -ENOENT;
+    return original(mnt_userns, dentry, attr);
+}
+
+static int domain_hide_inode_setattr_idmap(struct mnt_idmap *idmap, struct dentry *dentry,
+                                           struct iattr *attr)
+{
+    domain_hide_setattr_idmap_fn original =
+        (domain_hide_setattr_idmap_fn)domain_hide_inode_setattr_hook.original;
+
+    if (proc_dentry_hidden(dentry))
+        return -ENOENT;
+    return original(idmap, dentry, attr);
 }
 
 static int domain_hide_inode_getattr(const struct path *path)
@@ -555,7 +582,7 @@ static bool proc_path_first_pid_hidden(const char *path)
 bool ksu_domain_hide_path_hidden(const struct path *path)
 {
     struct inode *inode;
-    char buf[PATH_MAX];
+    char buf[KSU_HIDE_PATH_BUF];
     const char *raw;
 
     if (!path || !path->dentry)
@@ -594,7 +621,7 @@ static bool proc_dir_is_hidden(struct inode *inode)
 
     count = ksu_domain_hide_get_aliases(inode, aliases, ARRAY_SIZE(aliases));
     for (i = 0; i < count && !hidden; i++) {
-        char buf[PATH_MAX];
+        char buf[KSU_HIDE_PATH_BUF];
         const char *raw = dentry_path_raw(aliases[i], buf, sizeof(buf));
 
         if (!IS_ERR(raw))
@@ -617,7 +644,7 @@ static bool proc_dentry_hidden(const struct dentry *dentry)
     if (!domain_hide_source_is_app())
         return false;
     {
-        char buf[PATH_MAX];
+        char buf[KSU_HIDE_PATH_BUF];
         const char *raw = dentry_path_raw((struct dentry *)dentry, buf, sizeof(buf));
 
         if (IS_ERR(raw))
@@ -1351,6 +1378,19 @@ void __init ksu_domain_hide_init(void)
         ksu_lsm_unhook(&domain_hide_kill_hook);
         return;
     }
+    /*
+     * inode_setattr 的成员签名随内核版本变化，按真实类型选择 shim：
+     * 6.12+ 是 mnt_idmap 3 参，个别厂商树是 user_namespace，其余是 2 参。
+     */
+    if (__builtin_types_compatible_p(domain_hide_inode_setattr_fn,
+                                     domain_hide_setattr_idmap_fn))
+        domain_hide_inode_setattr_hook.replacement = (void *)domain_hide_inode_setattr_idmap;
+    else if (__builtin_types_compatible_p(domain_hide_inode_setattr_fn,
+                                          domain_hide_setattr_ns_fn))
+        domain_hide_inode_setattr_hook.replacement = (void *)domain_hide_inode_setattr_ns;
+    else
+        domain_hide_inode_setattr_hook.replacement = (void *)domain_hide_inode_setattr_plain;
+
     if (ksu_lsm_hook(&domain_hide_inode_setattr_hook)) {
         pr_warn("domain_hide: failed to hook inode_setattr, chmod/truncate probe may leak\n");
     }
