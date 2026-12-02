@@ -54,6 +54,12 @@ bool is_sid_ksu(u32 sid);
 /* 按上下文类型判定（忽略 MLS/MCS 类别差异），用于域切换闸门。 */
 bool is_sid_ksu_type(u32 sid);
 bool is_task_ksu_type(const struct cred *cred);
+/*
+ * 目标 SID 是否属于 ksu / su / 隐藏守护域。
+ * setprocattr 硬拦截用：命中必须直接拒绝，不能回落原生（否则可借原生
+ * 策略里的 ksu 放行规则提权）。
+ */
+bool is_sid_hidden_type(u32 sid);
 
 bool is_ksu_domain();
 

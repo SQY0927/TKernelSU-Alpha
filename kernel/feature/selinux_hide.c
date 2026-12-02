@@ -197,6 +197,11 @@ out:
     return length;
 }
 
+/*
+ * 非 KSU load_policy 的缓存一致性不在这里 patch 系统写路径处理：
+ * 由 selinux.c 的读侧 live policy 指针比较完成（无副作用）。
+ */
+
 static int my_setprocattr(const char *name, void *value, size_t size);
 struct ksu_lsm_hook selinux_setprocattr_hook = KSU_LSM_HOOK_INIT(setprocattr, "selinux_setprocattr", my_setprocattr, 0);
 
@@ -242,30 +247,41 @@ typedef int (*setprocattr_fn)(const char *name, void *value, size_t size);
 static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
 {
     /*
-     * 硬规则（不受任何特性开关影响）：普通应用不得把自己切到 ksu 域。
-     *
-     * Android 上等价于 setcon / setexeccon 的入口是写 /proc/self/attr/current
-     * 和 /proc/self/attr/exec：前者立即改域，后者在随后的 execve 生效。这里在
-     * 原始 SELinux 判定之前先把“目标上下文解析为 ksu SID”的写入挡掉；其它
-     * 上下文一律放行给原始实现，由策略决定。
+     * 特性未启用时直接走原生实现，恢复基线行为：不安装钩子或即使钩子残留
+     * （关闭过程中的窗口）也不改变原生 setprocattr。
      */
-    if (name && (!strcmp(name, "current") || !strcmp(name, "exec")) &&
-        ksu_domain_hide_source_is_app()) {
+    if (!ksu_selinux_hide_enabled) {
+        goto call_orig;
+    }
+
+    /*
+     * 硬规则（特性启用期间，对普通 App 一律生效）：先判定目标 context，
+     * 再决定走哪条路径。
+     *
+     * 目标属于 ksu / su / 隐藏守护域时直接 -EINVAL，绝不回落原生：KSU 的
+     * 策略对所有 domain 放行了 ksu 域，回落等于把提权入口交给原生实现。
+     * 其它（普通 App 域或无法识别的写入）才允许继续/回落原生，其最终结果
+     * 与无 root 系统一致。
+     */
+    if (name && (!strcmp(name, "current") || !strcmp(name, "exec")) && current_uid().val >= 10000) {
         u32 guard_sid = 0;
         size_t guard_len = size;
 
         if (guard_len && ((const char *)value)[guard_len - 1] == '\n')
             guard_len--;
-        if (guard_len &&
-            !security_secctx_to_secid((const char *)value, (u32)guard_len, &guard_sid) &&
-            is_sid_ksu_type(guard_sid)) {
-            pr_info("selinux_hide: block app setprocattr(%s) into ksu domain\n", name);
+        /*
+         * 先判定目标 context：解析不出结果时不做自实现，直接交回原生
+         * （原生解析同样会失败/放行，结果与无 root 系统一致）；解析成功
+         * 且属于隐藏域则硬拒绝。
+         */
+        if (!guard_len)
+            goto call_orig;
+        if (security_secctx_to_secid((const char *)value, (u32)guard_len, &guard_sid))
+            goto call_orig;
+        if (is_sid_hidden_type(guard_sid)) {
+            pr_info("selinux_hide: block app setprocattr(%s) into hidden domain\n", name);
             return -EINVAL;
         }
-    }
-
-    if (!ksu_selinux_hide_enabled) {
-        goto call_orig;
     }
 
     if (likely(current_uid().val < 10000)) {
@@ -598,8 +614,8 @@ static int ksu_selinux_hide_enable()
     }
 
     /*
-     * setprocattr 钩子在 ksu_selinux_hide_init() 里已无条件安装（承担 ksu 域
-     * 切换的硬拦截）；这里只在安装失败时补一次，成功则保持原状。
+     * 只在特性启用时安装 setprocattr 钩子：关闭状态下完全走原生实现，
+     * 与基线 48048b4 一致。
      */
     if (!selinux_setprocattr_hook.entry) {
         ret = ksu_lsm_hook(&selinux_setprocattr_hook);
@@ -625,6 +641,7 @@ unhook:
 static void ksu_selinux_hide_unhook()
 {
     int ret;
+    ksu_lsm_unhook(&selinux_setprocattr_hook);
     ksu_lsm_unhook(&selinux_inode_setxattr_hook);
     if (orig_context_write) {
         ret =
@@ -649,10 +666,6 @@ static void ksu_selinux_hide_unhook()
             pr_err("selinux_hide: exit: patch_text sel_open_handle_status err: %d\n", ret);
         }
     }
-    /*
-     * selinux_setprocattr_hook 承担 ksu 域切换硬拦截，常驻到模块卸载为止
-     * （由 ksu_lsm_hook_exit() 统一还原），这里不卸载。
-     */
 }
 
 static void ksu_selinux_hide_disable()
@@ -745,11 +758,9 @@ void __init ksu_selinux_hide_init()
         pr_err("Failed to register selinux_hide feature handler\n");
     }
     /*
-     * 无条件安装：my_setprocattr 里的 ksu 域切换拦截不依赖 selinux_hide
-     * 特性是否开启，其余“干净策略”逻辑仍由 ksu_selinux_hide_enabled 控制。
+     * 恢复基线行为：selinux_setprocattr 钩子只在特性启用时由
+     * ksu_selinux_hide_enable() 安装；特性未启用时不改变原生 setprocattr。
      */
-    if (ksu_lsm_hook(&selinux_setprocattr_hook))
-        pr_err("selinux_hide: failed to hook selinux_setprocattr, ksu transition guard unavailable\n");
     if (ksu_late_loaded) {
         initialize_fake_status();
     } else {
