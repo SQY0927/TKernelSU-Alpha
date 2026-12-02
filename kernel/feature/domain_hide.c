@@ -15,6 +15,7 @@
 #include <linux/kernel.h>
 #include <linux/limits.h>
 #include <linux/magic.h>
+#include <linux/mount.h>
 #include <linux/pid.h>
 #include <linux/proc_fs.h>
 #include <linux/ptrace.h>
@@ -42,6 +43,10 @@
 #define KSU_GETDENTS_PREALLOC_MAX (1024U * 1024U)
 /* selinuxfs 超级块 magic（security/selinux/selinuxfs.c，未导出） */
 #define KSU_SELINUXFS_MAGIC 0xf97cff8c
+/* 5.10 等内核只把 PROC_ROOT_INO 放在 fs/proc/internal.h，这里补一个兜底 */
+#ifndef PROC_ROOT_INO
+#define PROC_ROOT_INO 1
+#endif
 
 /*
  * fs/readdir.c 里的 struct linux_dirent / struct compat_dirent 是文件内私有
@@ -613,7 +618,7 @@ static bool proc_dentry_hidden(const struct dentry *dentry)
         return false;
     {
         char buf[PATH_MAX];
-        const char *raw = dentry_path_raw(dentry, buf, sizeof(buf));
+        const char *raw = dentry_path_raw((struct dentry *)dentry, buf, sizeof(buf));
 
         if (IS_ERR(raw))
             return false;

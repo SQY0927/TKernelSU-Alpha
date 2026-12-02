@@ -21,7 +21,6 @@
 #include <linux/seq_file.h>
 #include <linux/string.h>
 #include <linux/types.h>
-#include <linux/version.h>
 
 #include "feature/domain_hide.h"
 #include "feature/hide_policy.h"
@@ -31,7 +30,7 @@
 #include "infra/symbol_resolver.h"
 #include "klog.h" // IWYU pragma: keep
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 13, 0)
+/* seq_file 布局在 5.10–6.18 一致（m->buf / m->count / seq_has_overflowed） */
 
 typedef int (*ksu_show_fn)(struct seq_file *, void *);
 
@@ -172,16 +171,3 @@ void __exit ksu_locks_hide_exit(void)
         pr_err("locks_hide: restore show failed\n");
     ksu_locks_show_slot = NULL;
 }
-
-#else /* LINUX_VERSION_CODE >= 6.13 */
-
-void __init ksu_locks_hide_init(void)
-{
-    pr_warn("locks_hide: unsupported seq_file layout (>= 6.13), skipped\n");
-}
-
-void __exit ksu_locks_hide_exit(void)
-{
-}
-
-#endif

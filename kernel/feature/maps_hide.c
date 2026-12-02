@@ -24,7 +24,6 @@
 #include <linux/seq_file.h>
 #include <linux/string.h>
 #include <linux/types.h>
-#include <linux/version.h>
 
 #include "feature/hide_policy.h"
 #include "feature/hide_syms.h"
@@ -33,8 +32,7 @@
 #include "infra/symbol_resolver.h"
 #include "klog.h" // IWYU pragma: keep
 
-/* seq_file 在 6.13 改为内嵌 seq_buf，超出版本直接不启用 */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 13, 0)
+/* seq_file 布局在 5.10–6.18 一致（m->buf / m->count / seq_has_overflowed） */
 
 typedef int (*ksu_show_fn)(struct seq_file *, void *);
 
@@ -200,16 +198,3 @@ void __exit ksu_maps_hide_exit(void)
     ksu_unpatch_show(&ksu_smaps_show_slot, &ksu_orig_smaps_show, "smaps");
     ksu_unpatch_show(&ksu_maps_show_slot, &ksu_orig_maps_show, "maps");
 }
-
-#else /* LINUX_VERSION_CODE >= 6.13 */
-
-void __init ksu_maps_hide_init(void)
-{
-    pr_warn("maps_hide: unsupported seq_file layout (>= 6.13), skipped\n");
-}
-
-void __exit ksu_maps_hide_exit(void)
-{
-}
-
-#endif

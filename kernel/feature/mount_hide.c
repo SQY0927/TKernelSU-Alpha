@@ -28,7 +28,6 @@
 #include <linux/seq_file.h>
 #include <linux/string.h>
 #include <linux/types.h>
-#include <linux/version.h>
 
 #include "feature/hide_policy.h"
 #include "feature/hide_syms.h"
@@ -38,11 +37,7 @@
 #include "policy/allowlist.h"
 #include "klog.h" // IWYU pragma: keep
 
-/*
- * seq_file 在 6.13 改为内嵌 seq_buf，这里按 6.12 及以前的布局实现；
- * 当前 GKI 最高为 6.12，超出版本直接不启用，避免写坏 seq_file。
- */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 13, 0)
+/* seq_file 布局在 5.10–6.18 一致（m->buf / m->count / seq_has_overflowed） */
 
 struct mnt_namespace;
 
@@ -334,16 +329,3 @@ void __exit ksu_mount_hide_exit(void)
 {
     ksu_mount_hide_unhook();
 }
-
-#else /* LINUX_VERSION_CODE >= 6.13 */
-
-void __init ksu_mount_hide_init(void)
-{
-    pr_warn("mount_hide: unsupported seq_file layout (>= 6.13), skipped\n");
-}
-
-void __exit ksu_mount_hide_exit(void)
-{
-}
-
-#endif
