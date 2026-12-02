@@ -282,9 +282,15 @@ static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
     int error, error2;
     char *str = value;
 
+    /*
+     * 自实现路径只是“按原始策略解析 context、隐藏 KSU 策略差异”的加速手段：
+     * 任意一步失败都必须回落到原生 setprocattr，绝不能把解析失败的 errno 直接
+     * 抛给 zygote —— 那会让 setcon 失败、应用进程被 _exit。写成功（commit_creds）
+     * 才算隐藏生效；回落原生后由策略本身决定成败，不阻塞应用启动。
+     */
     error = ksu_avc_has_perm_compat(mysid, mysid, SECCLASS_PROCESS, PROCESS__SETCURRENT, NULL);
     if (error)
-        return error;
+        goto call_orig;
 
     /* Obtain a SID for the context, if one was specified. */
     if (size && str[0] && str[0] != '\n') {
@@ -298,15 +304,15 @@ static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
             error2 = security_context_to_sid_with_policy(backup_sepolicy, value, size, &tmp_sid, SECSID_NULL,
                                                          GFP_KERNEL, &sid, &error);
             if (error2 || error)
-                return error2 ?: error;
+                goto call_orig;
         } else if (error) {
-            return error;
+            goto call_orig;
         }
     }
 
     new = prepare_creds();
     if (!new)
-        return -ENOMEM;
+        goto call_orig;
 
     /* Permission checking based on the specified context is
 	   performed during the actual operation (execve,
@@ -346,7 +352,6 @@ static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
 
 abort_change:
     abort_creds(new);
-    return error;
 
 call_orig:
     return ((setprocattr_fn)selinux_setprocattr_hook.original)(name, value, size);
@@ -865,16 +870,20 @@ static int string_to_context_struct(struct policydb *pol, struct policydb *orig_
         ctx->type = typdatum->value;
         // Type values stay stable when KSU copies the live policy
         type_is_original = ksu_type_is_original(orig_pol, policy_generation, typdatum->value);
-        if (type_is_original < 0) {
+        if (type_is_original == 0) {
+            /* ksu 新增类型不能出现在原始 policy 的 context 里 */
+            orig_valid = false;
+        } else {
+            /*
+             * -1：类型元数据已失效（live 被重载）；1：原始类型。
+             * 两种情况都把 orig（live）侧的 type 号以名称解析为准，
+             * 避免 backup/live type 号不一致时把 context 映射到错误的域。
+             */
             orig_typdatum = symtab_search(&orig_pol->p_types, scontextp);
             if (orig_typdatum && !orig_typdatum->attribute)
                 orig_ctx->type = orig_typdatum->value;
             else
                 orig_valid = false;
-        } else if (type_is_original) {
-            orig_ctx->type = typdatum->value;
-        } else {
-            orig_valid = false;
         }
     }
 
@@ -993,7 +1002,7 @@ static int backup_string_to_context_struct(struct policydb *pol, struct policydb
                                            char *scontext, struct context *ctx, u32 policy_generation, u32 def_sid)
 {
     struct role_datum *role;
-    struct type_datum *typdatum;
+    struct type_datum *typdatum, *live_typdatum;
     struct user_datum *usrdatum;
     char *scontextp, *p, oldc;
     int rc = 0, type_is_original;
@@ -1050,6 +1059,18 @@ static int backup_string_to_context_struct(struct policydb *pol, struct policydb
 
     type_is_original = ksu_type_is_original(live_pol, policy_generation, typdatum->value);
     if (type_is_original <= 0) {
+        rc = -EAGAIN;
+        goto out;
+    }
+
+    /*
+     * 双解析一致性校验：backup 与 live 必须把同一个类型名映射到同一个 type
+     * 号。若不一致（例如 live 被系统策略重载过），把 backup 的数值 context
+     * 同步进 live sidtab 会落到错误的域，这里直接返回 -EAGAIN，让调用方回落
+     * 到按名称解析的原生路径。
+     */
+    live_typdatum = symtab_search(&live_pol->p_types, scontextp);
+    if (!live_typdatum || live_typdatum->attribute || live_typdatum->value != typdatum->value) {
         rc = -EAGAIN;
         goto out;
     }

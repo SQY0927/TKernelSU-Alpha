@@ -876,9 +876,15 @@ int ksu_type_is_original(struct policydb *db, u32 policy_generation, u32 type_va
     u32 original_types_generation = READ_ONCE(ksu_original_types_generation);
 
     if (!db || !policy_generation || original_types_policy != db || original_types_generation != policy_generation ||
-        !original_types_limit || type_value > db->p_types.nprim)
+        !original_types_limit)
         return -1;
 
+    /*
+     * “原始类型”的边界只由记录时的 original_types_limit 决定；该值在
+     * ksu_set_original_types()/ksu_advance_original_types() 中已保证不超过
+     * 对应 db 的类型总数。这里不再叠加 db->p_types.nprim 的二次判定，避免把
+     * backup 传入的 type 号与 live policy 的类型总数混在一起比较。
+     */
     return type_value && type_value <= original_types_limit ? 1 : 0;
 }
 
