@@ -24,6 +24,9 @@ void setenforce(bool);
 bool getenforce();
 
 void cache_sid(void);
+/* 策略替换前后调用：先失效，替换完成后重算。 */
+void ksu_sid_cache_invalidate(void);
+void ksu_sid_cache_refresh(void);
 
 void ksu_selinux_policy_changed(u32 generation);
 u32 ksu_selinux_current_policy_generation(void);

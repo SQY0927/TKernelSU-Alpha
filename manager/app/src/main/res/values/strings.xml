@@ -9,7 +9,7 @@
     <string name="home_unsupported_reason">TKernelSU only supports GKI kernels now, but you can patch the image for GKI devices.</string>
     <string name="home_click_to_install">Click to install</string>
     <string name="home_lkm_update_available">A newer bundled LKM is available. Tap to update.</string>
-    <string name="home_builtin_unsupported_reason">Built-in kernel mode is no longer supported. Install with LKM, KP or Capsule instead.</string>
+    <string name="home_builtin_unsupported_reason">Built-in kernel mode is no longer supported. Install with LKM or Capsule instead.</string>
     <string name="select_file">Select a file</string>
     <string name="select_file_tip">%1$s partition image is recommended!</string>
     <string name="reboot_userspace">Soft reboot</string>

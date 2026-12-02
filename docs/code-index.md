@@ -180,7 +180,6 @@
 | `manager/.../ui/screen/settings/*.kt` | 设置拆子分页、两套 UI 共用条目、首进说明弹窗、四个路径开关 |
 | `manager/.../ui/viewmodel/SettingsViewModel.kt` | 新增四个路径开关的状态加载与写入 |
 | `manager/.../data/repository/SettingsRepository*.kt` | 新增 `queryFeature*`/`applyFeatureValue` 等接口 |
-| `.github/workflows/build-manager.yml` | 移除注入资产下载与 `build-injection` 调用 |
 | 其余工作流 | 触发方式统一为 `workflow_dispatch`（被调用者保留 `workflow_call`） |
 | `manager/.../res/values/strings.xml`、`values-zh-rCN/strings.xml` | 新增 `feature_status_error_summary`（特性状态读取失败的提示） |
 | `kernel/feature/domain_hide.c/.h` | 常开（位掩码已废弃，get 恒返回 ALL、set 写入无效）：按 SID/路径隐藏 ksu/su/zygisk 域任务的 kill、ptrace、proc inode 与文件访问；set 侧探活（`sched_setaffinity`/`setpriority`/`ioprio_set`/`setpgid`，含 32 位 compat）统一 ESRCH；`ksu_file` 标签兜底；`/proc/sched_debug` 路径隐藏 |

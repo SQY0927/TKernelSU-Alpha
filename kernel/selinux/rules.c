@@ -178,6 +178,7 @@ void apply_kernelsu_rules()
         ksu_allow(db, "vendor_hal_perf_default", KERNEL_SU_DOMAIN, "file", "getattr");
     }
 
+    ksu_sid_cache_invalidate();
     rcu_assign_pointer(selinux_state.policy, pol);
     synchronize_rcu();
     ksu_selinux_policy_changed(pol->latest_granting);
@@ -462,6 +463,7 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
     int ret;
     int success_cmd_count;
     u32 cmd_index;
+    bool cache_invalidated = false;
 
     if (!user_data || !data_len) {
         return -EINVAL;
@@ -542,6 +544,8 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
     if (!ksu_advance_original_types(db, &old_pol->policydb, old_pol->latest_granting, pol->latest_granting))
         pr_warn("failed to carry original type metadata, use backup lookups\n");
 
+    ksu_sid_cache_invalidate();
+    cache_invalidated = true;
     rcu_assign_pointer(selinux_state.policy, pol);
     synchronize_rcu();
     ksu_selinux_policy_changed(pol->latest_granting);
@@ -555,6 +559,8 @@ out_drop_new_policy:
     ksu_destroy_sepolicy(pol);
 out_unlock:
     mutex_unlock(&selinux_state.policy_mutex);
+    if (cache_invalidated)
+        ksu_sid_cache_refresh();
 out_free:
     kvfree(payload);
 

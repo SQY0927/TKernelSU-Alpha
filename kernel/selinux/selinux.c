@@ -189,12 +189,10 @@ static void __security_release_secctx(struct lsm_context *cp)
  * Called once after SELinux policy is loaded (post-fs-data).
  * This eliminates expensive string comparisons in hot paths.
  */
-void cache_sid(void)
+static void cache_sid_values(void)
 {
     int err;
     int i;
-
-    ksu_selinux_policy_changed(0);
 
     err = security_secctx_to_secid(KERNEL_SU_CONTEXT, strlen(KERNEL_SU_CONTEXT), &cached_su_sid);
     if (err) {
@@ -256,6 +254,37 @@ void cache_sid(void)
                     cached_hidden_daemon_sids[i]);
         }
     }
+}
+
+void cache_sid(void)
+{
+    ksu_selinux_policy_changed(0);
+    cache_sid_values();
+}
+
+/*
+ * SELinux 策略在运行期被替换（越狱/迟载入的 sepolicy 批次）后，sidtab 的
+ * 数字 SID 可能不再对应原来的上下文。这里先把全部缓存清零：清窗期内各判定
+ * 自动退回字符串比较（fail-open，不会把普通文件误判成 ksu/ksu_file），
+ * 等策略替换完成后再用新策略重算。
+ */
+void ksu_sid_cache_invalidate(void)
+{
+    int i;
+
+    WRITE_ONCE(cached_su_sid, 0);
+    WRITE_ONCE(cached_root_su_sid, 0);
+    WRITE_ONCE(cached_zygote_sid, 0);
+    WRITE_ONCE(cached_init_sid, 0);
+    WRITE_ONCE(cached_adbd_sid, 0);
+    WRITE_ONCE(ksu_file_sid, 0);
+    for (i = 0; i < ARRAY_SIZE(cached_hidden_daemon_sids); i++)
+        WRITE_ONCE(cached_hidden_daemon_sids[i], 0);
+}
+
+void ksu_sid_cache_refresh(void)
+{
+    cache_sid_values();
 }
 
 /*
