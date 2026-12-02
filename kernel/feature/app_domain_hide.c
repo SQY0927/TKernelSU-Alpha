@@ -231,7 +231,7 @@ bool ksu_app_domain_hide_inode_hidden(struct inode *inode)
     unsigned int count, i;
     bool hidden = false;
 
-    if (!inode || ksu_hide_source_exempt())
+    if (!inode || !ksu_hide_source_is_app())
         return false;
 
     count = ksu_domain_hide_get_aliases(inode, aliases, ARRAY_SIZE(aliases));
@@ -256,7 +256,7 @@ bool ksu_app_domain_hide_inode_hidden(struct inode *inode)
 
 bool ksu_app_domain_hide_path_hidden(const struct path *path)
 {
-    if (ksu_hide_source_exempt())
+    if (!ksu_hide_source_is_app())
         return false;
     if (app_hide_proc_root_file_hidden(path))
         return true;
@@ -432,7 +432,7 @@ static bool app_hide_user_path_match(int dfd, const char __user *filename_user)
 
 bool ksu_app_domain_hide_blocks_path(int dfd, const char __user *filename)
 {
-    if (ksu_hide_source_exempt())
+    if (!ksu_hide_source_is_app())
         return false;
     return app_hide_user_path_match(dfd, filename);
 }
@@ -561,14 +561,14 @@ bool ksu_app_domain_hide_dirent_by_kind(enum ksu_app_hide_dir kind, const char *
 
 bool ksu_app_domain_hide_dirent_hidden(unsigned int fd, const char *name, size_t len)
 {
-    if (!name || !len || ksu_hide_source_exempt())
+    if (!name || !len || !ksu_hide_source_is_app())
         return false;
     return ksu_app_domain_hide_dirent_by_kind(ksu_app_domain_hide_dir_kind(fd), name, len);
 }
 
 bool ksu_app_domain_hide_fd_needs_filter(unsigned int fd)
 {
-    if (ksu_hide_source_exempt())
+    if (!ksu_hide_source_is_app())
         return false;
     return ksu_app_domain_hide_dir_kind(fd) != KSU_APP_HIDE_DIR_NONE;
 }
@@ -653,7 +653,7 @@ static long __nocfi app_hide_readlinkat(const struct pt_regs *regs)
     if (ksu_app_domain_hide_blocks_path(dfd, filename))
         return -ENOENT;
     ret = app_hide_orig_readlinkat(regs);
-    if (ret > 0 && !ksu_hide_source_exempt() &&
+    if (ret > 0 && ksu_hide_source_is_app() &&
         app_hide_readlink_result_hidden(dfd, filename, user_buf, ret)) {
         (void)clear_user(user_buf, (size_t)ret);
         return -ENOENT;
@@ -671,7 +671,7 @@ static long __nocfi app_hide_readlink(const struct pt_regs *regs)
     if (ksu_app_domain_hide_blocks_path(AT_FDCWD, filename))
         return -ENOENT;
     ret = app_hide_orig_readlink(regs);
-    if (ret > 0 && !ksu_hide_source_exempt() &&
+    if (ret > 0 && ksu_hide_source_is_app() &&
         app_hide_readlink_result_hidden(AT_FDCWD, filename, user_buf, ret)) {
         (void)clear_user(user_buf, (size_t)ret);
         return -ENOENT;
@@ -706,11 +706,14 @@ static long __nocfi app_hide_filter_getdents(const struct pt_regs *regs,
     void *scratch = NULL;
     int ret_prep;
 
+    if (!ksu_hide_source_is_app())
+        return original(regs);
+
     ret_prep = ksu_domain_hide_prepare_getdents(fd, (size_t)PT_REGS_PARM3(regs), &scratch);
     if (ret_prep)
         return ret_prep;
 
-    if (!ksu_hide_source_exempt() && app_hide_fd_is_hidden_dir(fd)) {
+    if (ksu_hide_source_is_app() && app_hide_fd_is_hidden_dir(fd)) {
         kfree(scratch);
         return -ENOENT;
     }
@@ -807,7 +810,7 @@ static long __nocfi app_hide_compat_readlinkat(const struct pt_regs *regs)
     if (ksu_app_domain_hide_blocks_path(dfd, filename))
         return -ENOENT;
     ret = app_hide_orig_compat_readlinkat(regs);
-    if (ret > 0 && !ksu_hide_source_exempt() &&
+    if (ret > 0 && ksu_hide_source_is_app() &&
         app_hide_readlink_result_hidden(dfd, filename, user_buf, ret)) {
         (void)clear_user(user_buf, (size_t)ret);
         return -ENOENT;
@@ -824,7 +827,7 @@ static long __nocfi app_hide_compat_readlink(const struct pt_regs *regs)
     if (ksu_app_domain_hide_blocks_path(AT_FDCWD, filename))
         return -ENOENT;
     ret = app_hide_orig_compat_readlink(regs);
-    if (ret > 0 && !ksu_hide_source_exempt() &&
+    if (ret > 0 && ksu_hide_source_is_app() &&
         app_hide_readlink_result_hidden(AT_FDCWD, filename, user_buf, ret)) {
         (void)clear_user(user_buf, (size_t)ret);
         return -ENOENT;
@@ -844,7 +847,7 @@ static long __nocfi app_hide_compat_readdir(const struct pt_regs *regs)
     unsigned int fd = (unsigned int)APP_HIDE_COMPAT_PARM1(regs);
     char __user *dirp = (char __user *)APP_HIDE_COMPAT_PARM2(regs);
 
-    if (!ksu_hide_source_exempt() && app_hide_fd_is_hidden_dir(fd))
+    if (ksu_hide_source_is_app() && app_hide_fd_is_hidden_dir(fd))
         return -ENOENT;
     if (!ksu_domain_hide_fd_needs_filter(fd))
         return app_hide_orig_compat_readdir(regs);

@@ -509,14 +509,14 @@ static bool dirent_pid_is_hidden(const char *name, size_t name_len);
 
 bool ksu_domain_hide_fd_needs_filter(unsigned int fd)
 {
-    if (ksu_hide_source_exempt())
+    if (!ksu_hide_source_is_app())
         return false;
     return fd_is_proc_root(fd) || ksu_app_domain_hide_fd_needs_filter(fd);
 }
 
 bool ksu_domain_hide_dirent_name_hidden(unsigned int fd, const char *name, size_t name_len)
 {
-    if (!name || !name_len || ksu_hide_source_exempt())
+    if (!name || !name_len || !ksu_hide_source_is_app())
         return false;
     if (ksu_app_domain_hide_dirent_hidden(fd, name, name_len))
         return true;
@@ -715,6 +715,9 @@ bool ksu_domain_hide_proc_pid_hidden(pid_t nr)
 
     if (nr <= 0)
         return false;
+    /* 只对普通 app 隐藏 pid；系统身份保持真实视图。 */
+    if (!ksu_hide_source_is_app())
+        return false;
 
     rcu_read_lock();
     pid_nr = find_vpid(nr);
@@ -763,7 +766,7 @@ static size_t dirent_reclen_offset(enum ksu_getdents_format format)
 int ksu_domain_hide_prepare_getdents(unsigned int fd, size_t size, void **scratch)
 {
     *scratch = NULL;
-    if (!size || ksu_hide_source_exempt())
+    if (!size || !ksu_hide_source_is_app())
         return 0;
     if (!ksu_domain_hide_fd_needs_filter(fd))
         return 0;
@@ -787,7 +790,7 @@ long ksu_domain_hide_filter_getdents(unsigned int fd, void __user *dirp, long re
     bool filter_proc;
     enum ksu_app_hide_dir dir_kind;
 
-    if (ret <= 0 || ksu_hide_source_exempt())
+    if (ret <= 0 || !ksu_hide_source_is_app())
         return ret;
     filter_proc = fd_is_proc_root(fd);
     dir_kind = ksu_app_domain_hide_dir_kind(fd);

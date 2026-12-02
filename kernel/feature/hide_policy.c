@@ -657,7 +657,13 @@ bool ksu_hide_should_hide(enum ksu_hide_cat cat, const char *obj, const char *op
         return false;
 
     uid = current_uid().val;
-    hide = uid >= KSU_HIDE_UID_APP_START || ksu_hide_category_enabled(cat);
+    /*
+     * 只对普通应用（uid>=10000）生效。系统身份一律不隐藏：分类开关不再
+     * 扩大这个边界，避免把 system_server/vold 等系统进程纳入过滤。
+     */
+    if (uid < KSU_HIDE_UID_APP_START)
+        return false;
+    hide = true;
 
     rcu_read_lock();
     table = rcu_dereference(hide_rules);

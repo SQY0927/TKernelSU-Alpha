@@ -40,6 +40,8 @@ bool is_task_ksu_or_su_domain(const struct cred *cred);
 /* 普通应用需要不可见的常驻域：ksu / su / zygisk / zygiskd。 */
 bool is_task_hidden_domain_cached(const struct cred *cred);
 bool is_task_hidden_domain(const struct cred *cred);
+/* 进程上下文专用：允许 secctx 转换并学习未知 zygisk 变体。 */
+bool is_task_hidden_domain_slow(const struct cred *cred);
 
 bool is_sid_ksu(u32 sid);
 

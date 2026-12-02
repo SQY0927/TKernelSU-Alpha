@@ -299,47 +299,26 @@ static bool is_sid_match(const struct cred *cred, u32 cached_sid, const char *fa
 #else
     const struct cred_security_struct *tsec;
 #endif
-    if (!cred) {
+
+    /*
+     * 缓存-only：该函数会被 task_kill 等 RCU 路径间接调用，绝不能在这里
+     * 做 secctx 转换/分配。缓存未就绪时视为“不匹配”。
+     */
+    (void)fallback_context;
+    if (!cred)
         return false;
-    }
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
     tsec = selinux_cred(cred);
-#else
-    tsec = selinux_cred(cred);
-#endif
-    if (!tsec) {
+    if (!tsec)
         return false;
-    }
 
     sid = tsec->sid;
-    if (likely(cached_sid != 0)) {
-        return sid == cached_sid;
-    }
-
-    struct lsm_context ctx;
-    bool result;
-    if (__security_secid_to_secctx(sid, &ctx)) {
-        return false;
-    }
-    result = ctx.len == strlen(fallback_context) &&
-             !memcmp(fallback_context, ctx.context, ctx.len);
-    __security_release_secctx(&ctx);
-    return result;
+    return cached_sid != 0 && sid == cached_sid;
 }
 
 bool is_sid_ksu(u32 sid)
 {
-    struct lsm_context ctx;
-    bool result;
-
-    if (likely(cached_su_sid != 0))
-        return sid == cached_su_sid;
-    if (__security_secid_to_secctx(sid, &ctx))
-        return false;
-    result = ctx.len == strlen(KERNEL_SU_CONTEXT) &&
-             !memcmp(KERNEL_SU_CONTEXT, ctx.context, ctx.len);
-    __security_release_secctx(&ctx);
-    return result;
+    /* 缓存-only：inode/task 判定路径上不允许做 secctx 转换或分配。 */
+    return sid != 0 && cached_su_sid != 0 && sid == cached_su_sid;
 }
 
 /*
@@ -507,11 +486,21 @@ bool is_task_hidden_domain_cached(const struct cred *cred)
 }
 
 /*
- * 普通应用需要隐藏的常驻进程域：ksu（正常自举）、su（迟载入/adb root）、
- * zygisk/zygiskd（Zygisk Next 守护进程）。外部策略的 Zygisk 类型名可能
- * 随版本变化，缓存未命中时对 root 任务按类型前缀兜底。
+ * RCU 安全：只使用已缓存的 SID/动态缓存。task_kill 等原子路径会走到这里，
+ * 不能在函数内做 secctx 转换/分配。未知 root 域的进程名兜底由调用方完成。
  */
 bool is_task_hidden_domain(const struct cred *cred)
+{
+    if (!cred)
+        return false;
+    return is_task_hidden_domain_cached(cred);
+}
+
+/*
+ * 慢路径：允许 secctx 转换并学习未知 zygisk 变体的 SID。只允许在进程
+ * 上下文（getprocattr、调度设置等）调用，不能用于 RCU/原子路径。
+ */
+bool is_task_hidden_domain_slow(const struct cred *cred)
 {
     struct lsm_context ctx;
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)

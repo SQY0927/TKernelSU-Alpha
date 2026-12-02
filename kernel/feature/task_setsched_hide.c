@@ -113,6 +113,9 @@ static int ksu_task_setscheduler(struct task_struct *p)
 
     if (!p)
         goto pass;
+    /* 系统身份不参与这套过滤，直接走原钩子。 */
+    if (!ksu_hide_source_is_app())
+        goto pass;
     if (ksu_domain_hide_blocks_task(p, KSU_DOMAIN_HIDE_TASKS))
         return -ESRCH;
     if (!READ_ONCE(ksu_task_setsched_hide_enabled))
@@ -121,7 +124,7 @@ static int ksu_task_setscheduler(struct task_struct *p)
     tcred = get_task_cred(p);
     if (!tcred)
         goto pass;
-    target_ksu = is_task_hidden_domain(tcred);
+    target_ksu = is_task_hidden_domain_slow(tcred);
     put_cred(tcred);
 
     if (!target_ksu)
@@ -144,6 +147,9 @@ static int ksu_getprocattr(struct task_struct *p, const char *name, char **value
 
     if (!p)
         goto pass;
+    /* 系统身份不参与这套过滤，直接走原钩子。 */
+    if (!ksu_hide_source_is_app())
+        goto pass;
     if (ksu_domain_hide_blocks_task(p, KSU_DOMAIN_HIDE_PROC_ATTR))
         return -ENOENT;
     if (!READ_ONCE(ksu_task_setsched_hide_enabled))
@@ -152,7 +158,7 @@ static int ksu_getprocattr(struct task_struct *p, const char *name, char **value
     tcred = get_task_cred(p);
     if (!tcred)
         goto pass;
-    target_ksu = is_task_hidden_domain(tcred);
+    target_ksu = is_task_hidden_domain_slow(tcred);
     put_cred(tcred);
 
     if (!target_ksu)
