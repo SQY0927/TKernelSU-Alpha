@@ -711,11 +711,14 @@ pub fn run() -> Result<()> {
             Sepolicy::Apply { file } => crate::sepolicy::apply_file(file),
             Sepolicy::Check { sepolicy } => crate::sepolicy::check_rule(&sepolicy),
         },
+        #[cfg(target_os = "android")]
         Commands::HideAdb { command } => match command {
             HideAdb::Set { uids } => crate::hide_adb::set(&uids),
             HideAdb::List => crate::hide_adb::list(),
             HideAdb::Clear => crate::hide_adb::clear(),
         },
+        #[cfg(not(target_os = "android"))]
+        Commands::HideAdb { .. } => anyhow::bail!("hide-adb is only available on Android"),
         Commands::LateLoad {
             magica,
             allow_shell,
