@@ -23,7 +23,7 @@ pub enum FeatureId {
 }
 
 impl FeatureId {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 9] = [
         Self::SuCompat,
         Self::KernelUmount,
         Self::Sulog,
@@ -33,7 +33,6 @@ impl FeatureId {
         Self::HideKallsyms,
         Self::SuCompatPath,
         Self::HideProcModules,
-        Self::AvcSilent,
     ];
 
     pub const fn from_u32(id: u32) -> Option<Self> {
@@ -93,7 +92,7 @@ impl FeatureId {
                 "Hide Proc Modules - drop the kernelsu module line from /proc/modules, matching /sys/module hiding"
             }
             Self::AvcSilent => {
-                "AVC Silent - drop denied audit records for vendor_hal_perf_default/system_server/app_zygote -> ksu, and for ksu as source"
+                "AVC Silent - removed; the kernel no longer provides a handler (id kept for config compatibility)"
             }
         }
     }

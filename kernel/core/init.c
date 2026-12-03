@@ -3,6 +3,7 @@
 #include <linux/kobject.h>
 #include <linux/module.h>
 #include <linux/rcupdate.h>
+#include <linux/uaccess.h>
 #include <linux/workqueue.h>
 #include <linux/moduleparam.h>
 
@@ -113,13 +114,18 @@ module_param_named(bundled, ksu_bundled, bool, 0);
 static void __init ksu_restrict_dmesg(void)
 {
     unsigned long addr = find_kernel_symbol_exact("dmesg_restrict");
+    int one = 1;
 
-    if (!addr)
+    if (!addr || (addr & (sizeof(int) - 1)))
         return;
 
-    WRITE_ONCE(*(int *)addr, 1);
+    /*
+     * The symbol may live in read-only memory on hardened kernels; a plain
+     * store would fault and abort the whole init. The nofault helper turns a
+     * rejected write into -EFAULT, which we simply ignore.
+     */
+    (void)copy_to_kernel_nofault((void *)addr, &one, sizeof(one));
 }
-
 int __init kernelsu_init(void)
 {
     int ret;
