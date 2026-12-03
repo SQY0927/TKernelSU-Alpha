@@ -32,8 +32,6 @@
 #include "feature/hide_list.h"
 #include "feature/hide_kallsyms.h"
 #include "feature/hide_proc_modules.h"
-#include "feature/avc_audit_hide.h"
-#include "feature/avc_silent.h"
 #include "feature/hide_cmdline.h"
 #include "feature/hide_bootconfig.h"
 #include "feature/hide_maps.h"
@@ -195,8 +193,6 @@ int __init kernelsu_init(void)
     ksu_hide_list_init();
     ksu_hide_kallsyms_init();
     ksu_hide_proc_modules_init();
-    ksu_avc_silent_init();
-    ksu_avc_audit_hide_init();
     ksu_spoof_uname_init();
     ksu_hide_cmdline_init();
     ksu_hide_bootconfig_init();
@@ -232,7 +228,6 @@ int __init kernelsu_init(void)
         track_throne(false);
 
         ksu_feature_apply_forced();
-        ksu_avc_silent_late_init();
 
         if (!getenforce()) {
             pr_info("Permissive SELinux, enforcing\n");
@@ -284,8 +279,6 @@ void __exit kernelsu_exit(void)
     ksu_allowlist_exit();
 
     // ---- 新增：隐藏特性清理（逆序）----
-    ksu_avc_silent_exit();
-    ksu_avc_audit_hide_exit();
     ksu_spoof_uname_exit();
     ksu_hide_cmdline_exit();
     ksu_hide_bootconfig_exit();

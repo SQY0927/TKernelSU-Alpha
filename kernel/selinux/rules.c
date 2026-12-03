@@ -12,6 +12,7 @@
 #include "selinux.h"
 #include "sepolicy.h"
 #include "ss/services.h"
+#include "ss/symtab.h"
 #include "linux/lsm_audit.h" // IWYU pragma: keep
 #include "xfrm.h"
 
@@ -162,6 +163,38 @@ void apply_kernelsu_rules()
     // Allow system server kill su process
     ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "getpgid");
     ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "sigkill");
+
+    /*
+     * 审计抑制全部前移到策略层：dontaudit 在 avc_audit_required() 里把
+     * audited 清空，内核不会走到 slow_avc_audit()，审计路径上不需要任何
+     * kprobe/kretprobe，也没有记录需要丢弃或改写，避免时序侧信道。
+     *
+     * 覆盖范围与旧的运行时钩子一致：
+     *   - system_server / app_zygote / vendor_hal_perf_default 作为来源；
+     *   - ksu / su 作为来源（permissive 下的拒绝记录）；
+     *   - 任何来源以 ksu 域、ksu_file 或 su 为目标的拒绝记录。
+     */
+    {
+        static const char *const audit_silent_sources[] = {
+            "system_server",
+            "app_zygote",
+            "vendor_hal_perf_default",
+        };
+        int i;
+
+        for (i = 0; i < 3; i++) {
+            if (symtab_search(&db->p_types, audit_silent_sources[i]))
+                ksu_dontaudit(db, audit_silent_sources[i], ALL, ALL, ALL);
+        }
+
+        ksu_dontaudit(db, "domain", KERNEL_SU_DOMAIN, ALL, ALL);
+        ksu_dontaudit(db, "domain", KERNEL_SU_FILE, ALL, ALL);
+        if (symtab_search(&db->p_types, "su")) {
+            ksu_dontaudit(db, "domain", "su", ALL, ALL);
+            ksu_dontaudit(db, "su", ALL, ALL, ALL);
+        }
+        ksu_dontaudit(db, KERNEL_SU_DOMAIN, ALL, ALL, ALL);
+    }
 
     rcu_assign_pointer(selinux_state.policy, pol);
     synchronize_rcu();
