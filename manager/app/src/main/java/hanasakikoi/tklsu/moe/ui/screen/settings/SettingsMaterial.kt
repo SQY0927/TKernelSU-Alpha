@@ -335,6 +335,18 @@ fun SettingPagerMaterial(
                 content = listOf(
                     {
                         SegmentedListItem(
+                            onClick = actions.onOpenHideAdb,
+                            headlineContent = { Text(stringResource(id = R.string.settings_hide_adb)) },
+                            leadingContent = {
+                                Icon(
+                                    Icons.Filled.VisibilityOff,
+                                    stringResource(id = R.string.settings_hide_adb)
+                                )
+                            },
+                        )
+                    },
+                    {
+                        SegmentedListItem(
                             onClick = { showBottomSheet = true },
                             headlineContent = { Text(stringResource(id = R.string.send_log)) },
                             leadingContent = {

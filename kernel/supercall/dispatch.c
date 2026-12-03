@@ -17,6 +17,7 @@
 #include "ksu.h"
 #include "runtime/ksud_boot.h"
 #include "feature/kernel_umount.h"
+#include "feature/hide_adb.h"
 #include "manager/manager_identity.h"
 #include "selinux/selinux.h"
 #include "infra/file_wrapper.h"
@@ -452,6 +453,21 @@ static int do_set_feature(void __user *arg)
     }
 
     return 0;
+}
+
+static int do_set_hide_adb_uids(void __user *arg)
+{
+    struct ksu_hide_adb_uids_cmd cmd;
+
+    if (copy_from_user(&cmd, arg, sizeof(cmd))) {
+        pr_err("set_hide_adb_uids: copy_from_user failed\n");
+        return -EFAULT;
+    }
+
+    if (cmd.count > ARRAY_SIZE(cmd.uids))
+        return -EINVAL;
+
+    return ksu_hide_adb_set_uids(cmd.uids, cmd.count);
 }
 
 static int do_get_wrapper_fd(void __user *arg)
@@ -905,6 +921,12 @@ static const struct ksu_ioctl_cmd_map ksu_ioctl_handlers[] = {
         .cmd = KSU_IOCTL_SET_FEATURE,
         .name = "SET_FEATURE",
         .handler = do_set_feature,
+        .perm_check = manager_or_root
+    },
+    {
+        .cmd = KSU_IOCTL_SET_HIDE_ADB_UIDS,
+        .name = "SET_HIDE_ADB_UIDS",
+        .handler = do_set_hide_adb_uids,
         .perm_check = manager_or_root
     },
     {

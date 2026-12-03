@@ -149,6 +149,12 @@
     <string name="settings_kernel_umount_summary">在内核给需要的应用卸载模块</string>
     <string name="module_install_prompt_with_name">将安装以下模块：%1$s</string>
     <string name="confirm">确认</string>
+    <string name="settings_hide_adb">隐藏 /data/adb</string>
+    <string name="settings_hide_adb_summary">选中的应用看不到 /data/adb；留空则全部不隐藏。</string>
+    <string name="settings_hide_adb_search">搜索应用</string>
+    <string name="settings_hide_adb_empty">没有可选应用</string>
+    <string name="settings_hide_adb_save">保存</string>
+    <string name="settings_hide_adb_cancel">取消</string>
     <string name="processing">处理中…</string>
     <string name="refresh_pulling">下拉刷新</string>
     <string name="refresh_release">松开刷新</string>

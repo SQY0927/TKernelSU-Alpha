@@ -1,28 +1,28 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Hide /data/adb and its children from ordinary apps.
+ * Hide /data/adb and its children from an explicit uid list only.
  *
- * Rules (uid < 10000 always keeps full access, so root, shell, system_server,
- * zygote and vendor services are never affected):
- *   - /data/adb:      apps may only traverse (MAY_EXEC) and resolve "ksu";
- *   - /data/adb/ksu:  apps may only traverse and resolve "bin", which keeps
- *                     .../ksu/bin/su executable without exposing logs/rules;
- *   - modules*:       apps get -ENOENT for everything.
+ * The list is empty by default, so nothing is hidden and no app (including
+ * every process Zygisk/LSPosed injects into) is affected. UIDs are added by
+ * the manager through KSU_IOCTL_SET_HIDE_ADB_UIDS.
  *
- * Allowlisted apps need the execute-only path for su; every other app is
- * rejected at /data/adb, which also defeats positive dentries cached by root.
- * The manager appid is allowed when known, and hiding stays fully transparent
- * until it is known so the manager cannot lock itself out of root.
+ * This cannot be a blanket uid >= 10000 rule: Zygisk and LSPosed inject code
+ * into ordinary app processes, and that code reads /data/adb/modules as the
+ * app uid. Hiding it from all apps breaks every injected process.
  *
- * New files and directories are covered automatically: resolving them always
- * goes through the patched parent lookup/permission callbacks.
+ * The directory inodes get a private copy of i_op; lookup and permission
+ * answer -ENOENT for listed uids. Both callbacks are needed because lookup
+ * alone is bypassed by the dentry cache populated by root.
  */
 
+#include <linux/bitmap.h>
+#include <linux/cred.h>
 #include <linux/err.h>
 #include <linux/fs.h>
 #include <linux/kernel.h>
 #include <linux/mutex.h>
 #include <linux/namei.h>
+#include <linux/rcupdate.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/types.h>
@@ -34,35 +34,23 @@
 
 #include "feature/hide_adb.h"
 #include "klog.h"
-#include "manager/manager_identity.h"
-#include "policy/allowlist.h"
 
-enum hide_adb_kind {
-    HIDE_ADB_ROOT,
-    HIDE_ADB_KSU,
-    HIDE_ADB_MODULES,
-    HIDE_ADB_KIND_COUNT,
+#define HIDE_ADB_UID_RANGE 100000
+#define HIDE_ADB_BITS HIDE_ADB_UID_RANGE
+
+static const char *hide_adb_paths[] = {
+    "/data/adb",
+    "/data/adb/ksu",
+    "/data/adb/modules",
+    "/data/adb/modules_update",
+    "/data/adb/metamodule",
 };
 
-struct hide_adb_spec {
-    const char *path;
-    enum hide_adb_kind kind;
-};
-
-static const struct hide_adb_spec hide_adb_specs[] = {
-    { "/data/adb", HIDE_ADB_ROOT },
-    { "/data/adb/ksu", HIDE_ADB_KSU },
-    { "/data/adb/modules", HIDE_ADB_MODULES },
-    { "/data/adb/modules_update", HIDE_ADB_MODULES },
-    { "/data/adb/metamodule", HIDE_ADB_MODULES },
-};
-
-#define KSU_HIDE_ADB_TARGETS ARRAY_SIZE(hide_adb_specs)
+#define KSU_HIDE_ADB_TARGETS ARRAY_SIZE(hide_adb_paths)
 
 struct hide_adb_target {
     struct path path;
     struct inode *inode;
-    enum hide_adb_kind kind;
     const struct inode_operations *orig_iop;
     struct inode_operations *iop;
     struct dentry *(*orig_lookup)(struct inode *, struct dentry *, unsigned int);
@@ -77,20 +65,24 @@ struct hide_adb_target {
 
 static struct hide_adb_target hide_adb_targets[KSU_HIDE_ADB_TARGETS];
 static DEFINE_MUTEX(hide_adb_lock);
+static unsigned long *hide_adb_uids __rcu;
 
-static bool hide_adb_is_privileged(void)
+static bool hide_adb_uid_listed(void)
 {
-    uid_t uid = current_uid().val;
+    unsigned long *map;
+    bool listed = false;
+    u32 uid = current_uid().val % HIDE_ADB_UID_RANGE;
 
-    if (uid < 10000)
-        return true;
+    if (!rcu_access_pointer(hide_adb_uids))
+        return false;
 
-    return ksu_is_manager_appid_valid() && is_uid_manager(uid);
-}
+    rcu_read_lock();
+    map = rcu_dereference(hide_adb_uids);
+    if (map)
+        listed = test_bit(uid, map);
+    rcu_read_unlock();
 
-static bool hide_adb_is_exec_only(void)
-{
-    return ksu_is_allow_uid(current_uid().val);
+    return listed;
 }
 
 static struct hide_adb_target *hide_adb_target_for(struct inode *inode)
@@ -105,13 +97,6 @@ static struct hide_adb_target *hide_adb_target_for(struct inode *inode)
     return NULL;
 }
 
-static bool hide_adb_name_is(const struct qstr *name, const char *value)
-{
-    size_t len = strlen(value);
-
-    return name->len == len && !memcmp(name->name, value, len);
-}
-
 static struct dentry *hide_adb_lookup(struct inode *dir, struct dentry *dentry, unsigned int flags)
 {
     struct hide_adb_target *t = hide_adb_target_for(dir);
@@ -119,18 +104,10 @@ static struct dentry *hide_adb_lookup(struct inode *dir, struct dentry *dentry, 
     if (!t)
         return ERR_PTR(-ENOENT);
 
-    /* Never hide before the manager identity is known. */
-    if (!ksu_is_manager_appid_valid() || hide_adb_is_privileged())
-        return t->orig_lookup(dir, dentry, flags);
+    if (hide_adb_uid_listed())
+        return ERR_PTR(-ENOENT);
 
-    if (t->kind != HIDE_ADB_MODULES && hide_adb_is_exec_only()) {
-        if (t->kind == HIDE_ADB_ROOT && hide_adb_name_is(&dentry->d_name, "ksu"))
-            return t->orig_lookup(dir, dentry, flags);
-        if (t->kind == HIDE_ADB_KSU && hide_adb_name_is(&dentry->d_name, "bin"))
-            return t->orig_lookup(dir, dentry, flags);
-    }
-
-    return ERR_PTR(-ENOENT);
+    return t->orig_lookup(dir, dentry, flags);
 }
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
@@ -165,31 +142,22 @@ static int hide_adb_permission(struct inode *inode, int mask)
     if (!t)
         return 0;
 
-    /* Never hide before the manager identity is known. */
-    if (!ksu_is_manager_appid_valid() || hide_adb_is_privileged())
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-        return hide_adb_call_permission(t, mnt_userns, inode, mask);
-#else
-        return hide_adb_call_permission(t, inode, mask);
-#endif
+    if (hide_adb_uid_listed())
+        return -ENOENT;
 
-    /* Allowlisted apps only need execute permission to reach su. */
-    if (t->kind != HIDE_ADB_MODULES && hide_adb_is_exec_only() && (mask & ~MAY_EXEC) == 0)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
-        return hide_adb_call_permission(t, mnt_userns, inode, mask);
+    return hide_adb_call_permission(t, mnt_userns, inode, mask);
 #else
-        return hide_adb_call_permission(t, inode, mask);
+    return hide_adb_call_permission(t, inode, mask);
 #endif
-
-    return -ENOENT;
 }
 
-static int hide_adb_patch(const struct hide_adb_spec *spec, struct hide_adb_target *t)
+static int hide_adb_patch(const char *name, struct hide_adb_target *t)
 {
     struct inode *inode;
     int ret;
 
-    ret = kern_path(spec->path, LOOKUP_FOLLOW, &t->path);
+    ret = kern_path(name, LOOKUP_FOLLOW, &t->path);
     if (ret)
         return ret;
 
@@ -210,7 +178,6 @@ static int hide_adb_patch(const struct hide_adb_spec *spec, struct hide_adb_targ
     }
 
     t->inode = inode;
-    t->kind = spec->kind;
     t->orig_iop = inode->i_op;
     t->orig_lookup = inode->i_op->lookup;
     t->orig_permission = inode->i_op->permission;
@@ -218,7 +185,7 @@ static int hide_adb_patch(const struct hide_adb_spec *spec, struct hide_adb_targ
     t->iop->permission = hide_adb_permission;
     inode->i_op = t->iop;
 
-    pr_info("hide_adb: hiding %s\n", spec->path);
+    pr_info("hide_adb: patched %s\n", name);
     return 0;
 
 put_path:
@@ -238,20 +205,55 @@ void ksu_hide_adb_init(void)
         if (hide_adb_targets[i].inode)
             continue;
 
-        ret = hide_adb_patch(&hide_adb_specs[i], &hide_adb_targets[i]);
+        ret = hide_adb_patch(hide_adb_paths[i], &hide_adb_targets[i]);
         if (ret)
-            pr_info("hide_adb: %s not ready: %d\n", hide_adb_specs[i].path, ret);
+            pr_info("hide_adb: %s not ready: %d\n", hide_adb_paths[i], ret);
     }
 
     mutex_unlock(&hide_adb_lock);
 }
 
+int ksu_hide_adb_set_uids(const __u32 *uids, __u32 count)
+{
+    unsigned long *new_map = NULL;
+    unsigned long *old_map;
+    __u32 i;
+
+    if (count > 64)
+        return -EINVAL;
+
+    if (count) {
+        new_map = bitmap_zalloc(HIDE_ADB_BITS, GFP_KERNEL);
+        if (!new_map)
+            return -ENOMEM;
+
+        for (i = 0; i < count; i++)
+            set_bit(uids[i] % HIDE_ADB_UID_RANGE, new_map);
+    }
+
+    mutex_lock(&hide_adb_lock);
+    old_map = rcu_replace_pointer(hide_adb_uids, new_map, true);
+    mutex_unlock(&hide_adb_lock);
+
+    synchronize_rcu();
+    bitmap_free(old_map);
+
+    pr_info("hide_adb: uid list updated (%u entries)\n", count);
+    return 0;
+}
+
 void ksu_hide_adb_exit(void)
 {
+    unsigned long *map;
     int i;
 
     mutex_lock(&hide_adb_lock);
+    map = rcu_replace_pointer(hide_adb_uids, NULL, true);
+    mutex_unlock(&hide_adb_lock);
+    synchronize_rcu();
+    bitmap_free(map);
 
+    mutex_lock(&hide_adb_lock);
     for (i = 0; i < KSU_HIDE_ADB_TARGETS; i++) {
         struct hide_adb_target *t = &hide_adb_targets[i];
 
@@ -263,6 +265,5 @@ void ksu_hide_adb_exit(void)
         path_put(&t->path);
         memset(t, 0, sizeof(*t));
     }
-
     mutex_unlock(&hide_adb_lock);
 }

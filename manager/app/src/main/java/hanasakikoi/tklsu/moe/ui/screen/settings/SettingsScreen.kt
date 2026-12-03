@@ -45,6 +45,7 @@ fun SettingPager(
     }
 
     var showPermissiveWarning by remember { mutableStateOf(false) }
+    var showHideAdb by remember { mutableStateOf(false) }
 
     val actions = SettingsScreenActions(
         onOpenTheme = { navigator.push(Route.ColorPalette) },
@@ -71,6 +72,7 @@ fun SettingPager(
         onSetEnableWebDebugging = viewModel::setEnableWebDebugging,
         onSetAutoJailbreak = viewModel::setAutoJailbreak,
         onSetUseSoftReboot = viewModel::setUseSoftReboot,
+        onOpenHideAdb = { showHideAdb = true },
         onOpenAbout = { navigator.push(Route.About) },
     )
 
@@ -82,6 +84,10 @@ fun SettingPager(
             },
             onCancel = { showPermissiveWarning = false },
         )
+    }
+
+    if (showHideAdb) {
+        HideAdbDialog(onDismiss = { showHideAdb = false })
     }
 
     when (LocalUiMode.current) {

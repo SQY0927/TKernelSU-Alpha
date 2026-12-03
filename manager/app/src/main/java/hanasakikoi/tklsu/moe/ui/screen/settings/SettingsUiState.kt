@@ -90,5 +90,6 @@ data class SettingsScreenActions(
     val onSetEnableWebDebugging: (Boolean) -> Unit,
     val onSetAutoJailbreak: (Boolean) -> Unit,
     val onSetUseSoftReboot: (Boolean) -> Unit,
+    val onOpenHideAdb: () -> Unit,
     val onOpenAbout: () -> Unit,
 )

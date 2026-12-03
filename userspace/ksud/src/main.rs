@@ -26,6 +26,7 @@ mod feature;
 mod feature_id;
 #[cfg(target_os = "android")]
 mod hide_bl;
+mod hide_adb;
 #[cfg(target_os = "android")]
 mod hot_install;
 #[cfg(target_os = "android")]
