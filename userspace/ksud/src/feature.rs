@@ -87,6 +87,10 @@ pub fn load_binary_config() -> Result<HashMap<u32, u64>> {
         features.insert(id, value);
     }
 
+    // avc_silent is fixed at enforce by the kernel; drop modes persisted by
+    // older manager builds that still exposed the mode switches.
+    features.remove(&(FeatureId::AvcSilent as u32));
+
     log::info!("Loaded {} features from config", features.len());
     Ok(features)
 }

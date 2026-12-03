@@ -123,6 +123,48 @@ fun SettingPagerMaterial(
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 13.dp),
                     content = listOf(
                         {
+                            val suCompatSummary = when (uiState.suCompatStatus) {
+                                "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
+                                "managed" -> stringResource(id = R.string.feature_status_managed_summary)
+                                "forced" -> stringResource(id = R.string.feature_status_forced_summary)
+                                else -> stringResource(id = R.string.settings_sucompat_execve_summary)
+                            }
+                            SegmentedSwitchItem(
+                                icon = Icons.Filled.AdminPanelSettings,
+                                title = stringResource(id = R.string.settings_sucompat_execve),
+                                summary = suCompatSummary,
+                                checked = uiState.isSuEnabled,
+                                onCheckedChange = {
+                                    if (uiState.suCompatStatus == "supported") {
+                                        actions.onSetSuCompatEnabled(it)
+                                    } else {
+                                        Toast.makeText(context, suCompatSummary, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            )
+                        },
+                        {
+                            val suCompatPathSummary = when (uiState.suCompatPathStatus) {
+                                "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
+                                "managed" -> stringResource(id = R.string.feature_status_managed_summary)
+                                "forced" -> stringResource(id = R.string.feature_status_forced_summary)
+                                else -> stringResource(id = R.string.settings_sucompat_path_summary)
+                            }
+                            SegmentedSwitchItem(
+                                icon = Icons.Filled.FindInPage,
+                                title = stringResource(id = R.string.settings_sucompat_path),
+                                summary = suCompatPathSummary,
+                                checked = uiState.isSuCompatPathEnabled,
+                                onCheckedChange = {
+                                    if (uiState.suCompatPathStatus == "supported") {
+                                        actions.onSetSuCompatPathEnabled(it)
+                                    } else {
+                                        Toast.makeText(context, suCompatPathSummary, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            )
+                        },
+                        {
                             val kernelUmountSummary = when (uiState.kernelUmountStatus) {
                                 "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
                                 "managed" -> stringResource(id = R.string.feature_status_managed_summary)
@@ -240,90 +282,6 @@ fun SettingPagerMaterial(
                                 }
                             )
                         },
-                        {
-                            val avcSilentObserveSummary = when (uiState.avcSilentStatus) {
-                                "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
-                                "managed" -> stringResource(id = R.string.feature_status_managed_summary)
-                                "forced" -> stringResource(id = R.string.feature_status_forced_summary)
-                                else -> stringResource(id = R.string.settings_avc_silent_observe_summary)
-                            }
-                            SegmentedSwitchItem(
-                                icon = Icons.Filled.FindInPage,
-                                title = stringResource(id = R.string.settings_avc_silent_observe),
-                                summary = avcSilentObserveSummary,
-                                checked = uiState.avcSilentMode == 1,
-                                enabled = uiState.avcSilentStatus == "supported",
-                                onCheckedChange = actions.onSetAvcSilentObserveEnabled
-                            )
-                        },
-                        {
-                            val avcSilentEnforceSummary = when (uiState.avcSilentStatus) {
-                                "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
-                                "managed" -> stringResource(id = R.string.feature_status_managed_summary)
-                                "forced" -> stringResource(id = R.string.feature_status_forced_summary)
-                                else -> stringResource(id = R.string.settings_avc_silent_enforce_summary)
-                            }
-                            SegmentedSwitchItem(
-                                icon = Icons.Filled.Security,
-                                title = stringResource(id = R.string.settings_avc_silent_enforce),
-                                summary = avcSilentEnforceSummary,
-                                checked = uiState.avcSilentMode == 2,
-                                enabled = uiState.avcSilentStatus == "supported",
-                                onCheckedChange = actions.onSetAvcSilentEnforceEnabled
-                            )
-                        },
-                        {
-                            val suCompatSummary = when (uiState.suCompatStatus) {
-                                "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
-                                "managed" -> stringResource(id = R.string.feature_status_managed_summary)
-                                "forced" -> stringResource(id = R.string.feature_status_forced_summary)
-                                else -> stringResource(id = R.string.settings_sucompat_execve_summary)
-                            }
-                            SegmentedSwitchItem(
-                                icon = Icons.Filled.AdminPanelSettings,
-                                title = stringResource(id = R.string.settings_sucompat_execve),
-                                summary = suCompatSummary,
-                                checked = uiState.isSuEnabled,
-                                onCheckedChange = {
-                                    if (uiState.suCompatStatus == "supported") {
-                                        actions.onSetSuCompatEnabled(it)
-                                    } else {
-                                        Toast.makeText(context, suCompatSummary, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            )
-                        },
-                        {
-                            val suCompatPathSummary = when (uiState.suCompatPathStatus) {
-                                "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
-                                "managed" -> stringResource(id = R.string.feature_status_managed_summary)
-                                "forced" -> stringResource(id = R.string.feature_status_forced_summary)
-                                else -> stringResource(id = R.string.settings_sucompat_path_summary)
-                            }
-                            SegmentedSwitchItem(
-                                icon = Icons.Filled.FindInPage,
-                                title = stringResource(id = R.string.settings_sucompat_path),
-                                summary = suCompatPathSummary,
-                                checked = uiState.isSuCompatPathEnabled,
-                                onCheckedChange = {
-                                    if (uiState.suCompatPathStatus == "supported") {
-                                        actions.onSetSuCompatPathEnabled(it)
-                                    } else {
-                                        Toast.makeText(context, suCompatPathSummary, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            )
-                        },
-                        {
-                            SegmentedSwitchItem(
-                                icon = Icons.Filled.RestartAlt,
-                                title = stringResource(id = R.string.settings_soft_reboot),
-                                summary = stringResource(id = R.string.settings_soft_reboot_summary),
-                                enabled = !uiState.isLateLoadMode,
-                                checked = uiState.isLateLoadMode || uiState.useSoftReboot,
-                                onCheckedChange = actions.onSetUseSoftReboot
-                            )
-                        },
                     )
                 )
 
@@ -356,6 +314,16 @@ fun SettingPagerMaterial(
                                 enabled = uiState.isLateLoadMode,
                                 checked = uiState.autoJailbreak,
                                 onCheckedChange = actions.onSetAutoJailbreak
+                            )
+                        },
+                        {
+                            SegmentedSwitchItem(
+                                icon = Icons.Filled.RestartAlt,
+                                title = stringResource(id = R.string.settings_soft_reboot),
+                                summary = stringResource(id = R.string.settings_soft_reboot_summary),
+                                enabled = !uiState.isLateLoadMode,
+                                checked = uiState.isLateLoadMode || uiState.useSoftReboot,
+                                onCheckedChange = actions.onSetUseSoftReboot
                             )
                         }
                     )

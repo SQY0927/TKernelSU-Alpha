@@ -482,8 +482,8 @@ void __init ksu_avc_silent_init(void)
 /*
  * 在 apply_kernelsu_rules() + cache_sid() 之后调用。
  *
- * 默认档位就是拦截：来源域解析成功、本机有 perf HAL 时直接装钩子；
- * 没有 perf HAL 的机型注销 handler，管理器会显示“不支持”并置灰开关。
+ * 默认档位就是拦截：来源域解析成功、本机存在 perf HAL 时直接装钩子。
+ * 没有 perf HAL 的机型注销 handler，审计记录照常产生，不做任何用户通知。
  */
 void ksu_avc_silent_late_init(void)
 {

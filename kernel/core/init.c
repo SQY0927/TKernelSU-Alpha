@@ -97,10 +97,30 @@ module_param(allow_shell, bool, 0);
 bool ksu_no_custom_rc = false;
 module_param_named(norc, ksu_no_custom_rc, bool, 0);
 
+/* All KernelSU kernel log output is dropped unless this is set by root. */
+bool ksu_debug_log;
+module_param_named(ksu_debug_log, ksu_debug_log, bool, 0644);
+
 #ifdef MODULE
 bool ksu_bundled = false;
 module_param_named(bundled, ksu_bundled, bool, 0);
 #endif
+
+/*
+ * Kernel logs are readable on ROMs that ship dmesg_restrict=0. Force the
+ * sysctl to 1 so only CAP_SYSLOG holders can read the ring buffer; the
+ * symbol may be absent when KALLSYMS_ALL is off, in which case the ROM
+ * default stays in place.
+ */
+static void __init ksu_restrict_dmesg(void)
+{
+    unsigned long addr = find_kernel_symbol_exact("dmesg_restrict");
+
+    if (!addr)
+        return;
+
+    WRITE_ONCE(*(int *)addr, 1);
+}
 
 int __init kernelsu_init(void)
 {
@@ -148,6 +168,7 @@ int __init kernelsu_init(void)
 
     pr_info("initializing symbol resolver\n");
     ksu_init_symbol_resolver();
+    ksu_restrict_dmesg();
 
     ret = ksu_selinux_inode_init();
     if (ret) {
