@@ -12,6 +12,7 @@
 #include <linux/string.h>
 #include <linux/types.h>
 
+#include "arch.h"
 #include "infra/symbol_resolver.h"
 #include "klog.h" // IWYU pragma: keep
 #include "selinux/selinux.h"
@@ -196,8 +197,12 @@ static bool hide_maps_rewrite(struct seq_file *m, size_t start)
 static int hide_maps_entry(struct kretprobe_instance *ri, struct pt_regs *regs)
 {
     struct hide_maps_ctx *ctx = (struct hide_maps_ctx *)ri->data;
-    struct seq_file *m = (struct seq_file *)PT_REGS_PARM1(regs);
+    struct seq_file *m;
 
+    if (!regs)
+        return 0;
+
+    m = (struct seq_file *)PT_REGS_PARM1(regs);
     ctx->m = m;
     ctx->start = m ? m->count : 0;
     return 0;

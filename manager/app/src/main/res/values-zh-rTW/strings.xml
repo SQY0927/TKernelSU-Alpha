@@ -2,8 +2,10 @@
 <resources>
     <string name="home">首頁</string>
     <string name="home_not_installed">尚未安裝</string>
+    <string name="home_click_to_install">點選開始安裝</string>
     <string name="home_working">已開始運作</string>
     <string name="home_working_version">版本：%s</string>
+    <string name="home_lkm_update_available">有可用的內建 LKM 更新，點選更新</string>
     <string name="home_lkm_custom">自訂</string>
     <string name="home_unsupported">未受支援</string>
     <string name="home_unsupported_reason">TKernelSU 目前僅支援 GKI 核心</string>
@@ -26,6 +28,11 @@
     <string name="install">安裝</string>
     <string name="reboot">重新啟動</string>
     <string name="settings">設定</string>
+    <string name="reboot_userspace">軟重啟</string>
+    <string name="reboot_recovery">重新啟動至 Recovery</string>
+    <string name="reboot_bootloader">重新啟動至 Bootloader</string>
+    <string name="reboot_download">重新啟動至 Download</string>
+    <string name="reboot_edl">重新啟動至 EDL</string>
     <string name="about">關於</string>
     <string name="module_uninstall_confirm">你是否要解除安裝「%s」模組？</string>
     <string name="module_uninstall_success">「%s」已解除安裝</string>
@@ -41,6 +48,7 @@
     <string name="profile_umount_modules">解除掛載模組功能</string>
     <string name="failed_to_update_app_profile">無法更新「%s」App Profile</string>
     <string name="require_manager_version">需要更新管理工具</string>
+    <string name="require_kernel_version">需要更新核心，點選開始安裝</string>
     <string name="require_kernel_version_gki">需要更新核心</string>
     <string name="settings_umount_modules_default">預設解除掛載模組功能</string>
     <string name="settings_umount_modules_default_summary">將 App Profile 的全域預設行為設作「解除掛載模組功能」。啟用後，將向未指派 Profile 的應用程式移除模組功能。</string>
@@ -73,9 +81,29 @@
     <string name="settings_pager_gesture_native">預設</string>
     <string name="settings_pager_gesture_cross_axis">跨軸攔截</string>
     <string name="settings_pager_gesture_ios_like">iOS 風格</string>
-                            <string name="flashing">正在閃刷</string>
+    <string name="select_file">選擇並修補檔案</string>
+    <string name="download_file">下載並修補檔案</string>
+    <string name="download_dialog_title">輸入連結</string>
+    <string name="download_dialog_msg">完整 OTA 映像或原廠映像</string>
+    <string name="download_no_boot_partition">映像中找不到 boot、init_boot 或 vendor_boot 分割區</string>
+    <string name="download_probe_failed">偵測映像失敗：%1$s</string>
+    <string name="install_inactive_slot">安裝至非作用擴充槽（適用於 OTA 更新過後）</string>
+    <string name="install_inactive_slot_warning">你的裝置將在重新啟動時**強制**開機至目前的非作用擴充槽！\n確保僅在 OTA 更新過後選擇此選項。\n是否繼續？</string>
+    <string name="direct_install">直接安裝（推薦）</string>
+    <string name="install_next">繼續</string>
+    <string name="select_kmi">選擇 KMI</string>
+    <string name="select_file_tip">建議選擇 %1$s 分區的映像檔</string>
+    <string name="settings_uninstall">解除安裝</string>
+    <string name="settings_uninstall_temporary">暫時性解除安裝</string>
+    <string name="settings_restore_stock_image">恢復原廠映像檔</string>
+    <string name="settings_uninstall_temporary_message">暫時解除安裝 TKernelSU。會在下次重新啟動時恢復原狀。</string>
+    <string name="settings_uninstall_permanent">永久性解除安裝</string>
+    <string name="settings_uninstall_permanent_message">徹底解除安裝 TKernelSU（含 Root 授權與所有的模組）。</string>
+    <string name="flashing">正在閃刷</string>
     <string name="flash_success">閃刷成功</string>
-        <string name="flash_failed">閃刷失敗</string>
+    <string name="settings_restore_stock_image_message">若裝置內含有備份檔案，遂以 OTA 更新前的原廠系統映像檔進行復原。若需要解除安裝 TKernelSU，請選擇「永久性解除安裝」。</string>
+    <string name="flash_failed">閃刷失敗</string>
+    <string name="selected_lkm">已選定 LKM：%s</string>
     <string name="save_log">儲存日誌</string>
     <string name="action">執行</string>
     <string name="module_sort_enabled_first">啟用優先</string>
@@ -100,8 +128,6 @@
     <string name="settings_theme_mode_light">淺色</string>
     <string name="settings_theme_mode_dark">深色</string>
     <string name="settings_theme_summary">選擇應用的主題模式。</string>
-    <string name="settings_sucompat">傳統 su 命令支援</string>
-    <string name="settings_sucompat_summary">允許透過 /system/bin/su 獲取 Root 權限，僅對新行程生效。</string>
     <string name="settings_kernel_umount">核心處理解除掛載模組</string>
     <string name="settings_kernel_umount_summary">在核心為需要的應用程式解除掛載模組</string>
     <string name="module_shortcut_title">建立捷徑</string>
@@ -122,4 +148,8 @@
     <string name="sort_by_update_time">更新時間</string>
     <string name="sort_reverse">倒序</string>
     <string name="profile_flags_desc_no_new_privs">防止在此 Root Profile 的上下文中透過 TKernelSU 進一步提升權限</string>
+    <string name="install_force_backup">備份為原廠映像</string>
+    <string name="install_force_backup_summary">請確保你選擇的 boot 映像是原廠映像</string>
+    <string name="settings_sucompat">傳統 su 命令支援</string>
+    <string name="settings_sucompat_summary">允許透過 /system/bin/su 獲取 Root 權限，僅對新行程生效。</string>
 </resources>

@@ -169,6 +169,22 @@ android {
         checkReleaseBuilds = false
     }
 
+    // One source tree, two release channels: shared code lives in src/main,
+    // each flavor adds its own UI under src/<flavor>. Alpha is temporary-root
+    // only, Beta is the full-featured build.
+    flavorDimensions += "channel"
+
+    productFlavors {
+        create("alpha") {
+            dimension = "channel"
+            versionName = "Alpha$managerVersionName"
+        }
+        create("beta") {
+            dimension = "channel"
+            versionName = "Beta$managerVersionName"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = androidSourceCompatibility
         targetCompatibility = androidTargetCompatibility

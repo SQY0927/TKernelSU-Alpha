@@ -12,6 +12,7 @@
 #include <linux/string.h>
 #include <linux/types.h>
 
+#include "arch.h"
 #include "infra/symbol_resolver.h"
 #include "klog.h" // IWYU pragma: keep
 #include "selinux/selinux.h"
@@ -79,8 +80,13 @@ static bool hide_mount_line_matches(const char *line, size_t len)
 static int hide_mount_entry(struct kretprobe_instance *ri, struct pt_regs *regs)
 {
     struct hide_mount_ctx *ctx = (struct hide_mount_ctx *)ri->data;
-    struct seq_file *m = (struct seq_file *)PT_REGS_PARM1(regs);
+    struct seq_file *m;
 
+    /* 个别配置下 kretprobe 可能不带 regs，直接放弃本次记录 */
+    if (!regs)
+        return 0;
+
+    m = (struct seq_file *)PT_REGS_PARM1(regs);
     ctx->m = m;
     ctx->start = m ? m->count : 0;
     return 0;

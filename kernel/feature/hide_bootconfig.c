@@ -10,6 +10,7 @@
 #include <linux/uaccess.h>
 
 #include "feature/hide_bootconfig.h"
+#include "hook/patch_memory.h"
 #include "infra/symbol_resolver.h"
 #include "klog.h" // IWYU pragma: keep
 
@@ -60,6 +61,20 @@ static char *bootconfig_decode(const char *src)
     return out;
 }
 
+/*
+ * 与 hide_cmdline 相同的只读校验：沿 init_mm 页表翻译，不解引用目标地址。
+ * virt_addr_valid() 在 5.10/6.x 的 arm64 定义不一致，这里不依赖它。
+ */
+static bool bootconfig_va_valid(const void *addr)
+{
+    int err = 0;
+
+    if (!addr)
+        return false;
+    phys_from_virt((unsigned long)addr, &err);
+    return !err;
+}
+
 void __init ksu_hide_bootconfig_init(void)
 {
     const char *names[1] = { "saved_boot_config" };
@@ -84,7 +99,7 @@ void __init ksu_hide_bootconfig_init(void)
 
     if (copy_from_kernel_nofault(&orig_boot_config, (void *)sym,
                                  sizeof(orig_boot_config)) ||
-        !orig_boot_config || !virt_addr_valid(orig_boot_config)) {
+        !orig_boot_config || !bootconfig_va_valid(orig_boot_config)) {
         pr_warn("hide_bootconfig: saved_boot_config is not a valid char *, feature inert\n");
         return;
     }

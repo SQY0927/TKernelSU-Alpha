@@ -172,7 +172,7 @@ else ifneq ($(strip $(KSU_VERSION_FROM_FILE)),)
 KSU_VERSION := $(KSU_VERSION_FROM_FILE)
 $(info -- TKernelSU version: $(KSU_VERSION) (from Version.txt))
 else
-KSU_VERSION := 32680110
+KSU_VERSION := 32680120
 $(info -- TKernelSU version: $(KSU_VERSION) (fallback: $(KSU_VERSION_FILE_REASON)))
 endif
 ccflags-y += -DKSU_VERSION=$(KSU_VERSION)

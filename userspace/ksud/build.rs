@@ -9,57 +9,51 @@ const BOOTSTRAP_SOURCE: &str = "src/lkm_image_bootstrap.S";
 const BOOTSTRAP_OBJECT: &str = "lkm_image_bootstrap.o";
 const PREPARED_BOOTSTRAP_OBJECT: &str = ".lkm_image_bootstrap.o";
 
-// Version: read from the repository-root Version.txt, which is two lines:
-//   1) versionCode (positive integer)
-//   2) versionName (non-empty text)
-// Both lines are required; anything malformed invalidates the whole file and
-// falls back to the fixed values below so builds without a valid file (CI,
-// exported source trees) still report a sane version. A UTF-8 BOM and CR line
-// endings are stripped before parsing.
-const FALLBACK_VERSION_CODE: u32 = 32680110;
-const FALLBACK_VERSION_NAME: &str = "Alpha1.1.0";
+// Version: mirror the upstream KernelSU release without depending on git.
+// The repository-root Version.txt holds two lines: versionCode then versionName.
+// These constants are the fallback used when the file is missing or invalid.
+const VERSION_CODE: u32 = 32680120;
+const VERSION_NAME: &str = "1.2.0";
 
-fn read_version_file() -> Option<(u32, String)> {
-    let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR")?);
-    let version_file = manifest_dir.parent()?.parent()?.join("Version.txt");
-    // Only watch the file when it exists; otherwise cargo would rebuild the
-    // script on every invocation.
-    if version_file.is_file() {
-        println!("cargo:rerun-if-changed={}", version_file.display());
+/// Reads `<repo>/Version.txt`, where `<repo>` is two levels above this crate.
+fn read_version_file() -> Option<String> {
+    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR")?);
+    let path = manifest.join("..").join("..").join("Version.txt");
+    if !path.is_file() {
+        return None;
     }
-    let contents = match fs::read_to_string(&version_file) {
-        Ok(contents) => contents,
-        Err(error) => {
-            println!(
-                "cargo:warning=Version.txt not readable ({error}); falling back to {FALLBACK_VERSION_CODE} / {FALLBACK_VERSION_NAME}"
-            );
-            return None;
-        }
-    };
-    let contents = contents.strip_prefix('\u{feff}').unwrap_or(&contents);
-    let mut lines = contents
-        .lines()
-        .map(|line| line.trim_end_matches('\r').trim());
-    let code_line = lines.next().unwrap_or_default();
-    let name_line = lines.next().unwrap_or_default();
-    let digits_only =
-        !code_line.is_empty() && code_line.bytes().all(|byte| byte.is_ascii_digit());
-    let code = digits_only
-        .then(|| code_line.parse::<u32>().ok())
-        .flatten();
-    match code {
-        Some(code) if code > 0 && !name_line.is_empty() => Some((code, name_line.to_string())),
-        _ => {
-            println!(
-                "cargo:warning=Version.txt is invalid (line 1 must be a positive integer and line 2 non-empty); falling back to {FALLBACK_VERSION_CODE} / {FALLBACK_VERSION_NAME}"
-            );
-            None
-        }
-    }
+    // Only watch an existing file; a missing path would make cargo watch a directory.
+    println!("cargo:rerun-if-changed={}", path.display());
+    fs::read_to_string(&path).ok()
 }
 
 fn get_version() -> (u32, String) {
-    read_version_file().unwrap_or((FALLBACK_VERSION_CODE, FALLBACK_VERSION_NAME.to_string()))
+    let contents = match read_version_file() {
+        Some(contents) => contents.replace('\r', "").trim_start_matches('\u{feff}').to_string(),
+        None => {
+            println!(
+                "cargo:warning=Version.txt is missing or unreadable; using fallback {VERSION_CODE} / {VERSION_NAME}"
+            );
+            return (VERSION_CODE, VERSION_NAME.to_string());
+        }
+    };
+    let mut lines = contents.lines();
+    let code = lines.next().map(str::trim).and_then(|line| line.parse::<u32>().ok());
+    let name = lines.next().map(str::trim).filter(|name| !name.is_empty());
+    match (code.filter(|code| *code > 0), name) {
+        (Some(code), Some(name)) => (code, name.to_string()),
+        (code, name) => {
+            let reason = if code.is_none() {
+                "versionCode is not a positive integer"
+            } else {
+                "versionName is missing or empty"
+            };
+            println!(
+                "cargo:warning=Version.txt is invalid ({reason}); using fallback {VERSION_CODE} / {VERSION_NAME}"
+            );
+            (VERSION_CODE, VERSION_NAME.to_string())
+        }
+    }
 }
 
 fn configure_bindgen() {

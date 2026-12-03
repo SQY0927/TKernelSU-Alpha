@@ -2,6 +2,7 @@
 <resources>
     <string name="home">Início</string>
     <string name="home_not_installed">Não instalado</string>
+    <string name="home_click_to_install">Clique para instalar</string>
     <string name="home_working">Em execução</string>
     <string name="home_working_version">Versão: %s</string>
     <string name="home_unsupported">Sem suporte</string>
@@ -24,6 +25,11 @@
     <string name="install">Instalar</string>
     <string name="reboot">Reiniciar</string>
     <string name="settings">Configurações</string>
+    <string name="reboot_userspace">Reinicialização suave</string>
+    <string name="reboot_recovery">Reiniciar em modo Recovery</string>
+    <string name="reboot_bootloader">Reiniciar em modo Bootloader</string>
+    <string name="reboot_download">Reiniciar em modo Download</string>
+    <string name="reboot_edl">Reiniciar em modo EDL</string>
     <string name="about">Sobre</string>
     <string name="module_uninstall_confirm">Tem certeza que deseja desinstalar o módulo %s?</string>
     <string name="module_uninstall_success">%s desinstalado</string>
@@ -60,14 +66,38 @@
     <string name="force_stop_app">Forçar parada</string>
     <string name="restart_app">Reiniciar</string>
     <string name="failed_to_update_sepolicy">Falha ao atualizar as regras do SELinux para %s</string>
+    <string name="home_lkm_update_available">Uma versão mais recente do LKM integrado está disponível. Toque para atualizar.</string>
     <string name="home_lkm_custom">Personalizado</string>
     <string name="require_manager_version">É necessário atualizar o gerenciador.</string>
+    <string name="require_kernel_version">É necessário atualizar o kernel. Toque para instalar.</string>
     <string name="require_kernel_version_gki">É necessário atualizar o kernel.</string>
                                                                                 <string name="grant_root_failed">Falha ao conceder acesso root!</string>
     <string name="open">Abrir</string>
     <string name="enable_web_debugging">Ativar depuração do WebView</string>
     <string name="enable_web_debugging_summary">Pode ser usado para depurar o WebUI. Por favor, ative somente quando necessário.</string>
-                                <string name="flash_failed">Flash falhou</string>
+    <string name="select_file">Selecione e corrija um arquivo</string>
+    <string name="download_file">Baixe e corrija um arquivo</string>
+    <string name="download_dialog_title">Insira o URL da imagem</string>
+    <string name="download_dialog_msg">Imagem OTA completa ou imagem de fábrica</string>
+    <string name="download_no_boot_partition">Nenhuma partição boot, init_boot ou vendor_boot encontrada na imagem</string>
+    <string name="download_probe_failed">Falha ao analisar a imagem: %1$s</string>
+    <string name="direct_install">Instalação direta (recomendada)</string>
+    <string name="install_inactive_slot">Instalar no slot inativo (após o OTA)</string>
+    <string name="install_inactive_slot_warning">Seu dispositivo será **FORÇADO** a inicializar no slot inativo atual após uma reinicialização!
+\nSó use esta opção após a conclusão do OTA.
+\nDeseja continuar?</string>
+    <string name="install_next">Próximo</string>
+    <string name="select_file_tip">A imagem da partição %1$s é recomendada</string>
+    <string name="select_kmi">Selecionar KMI</string>
+    <string name="settings_uninstall">Desinstalar</string>
+    <string name="settings_uninstall_temporary">Desinstalar temporariamente</string>
+    <string name="settings_uninstall_permanent">Desinstalar permanentemente</string>
+    <string name="settings_restore_stock_image">Restaurar imagem de fábrica</string>
+    <string name="settings_restore_stock_image_message">Restaure a imagem de fábrica (se existir um backup), geralmente usada antes do OTA. Se você precisar desinstalar o TKernelSU, use \"Desinstalar permanentemente\".</string>
+    <string name="settings_uninstall_temporary_message">Desinstale temporariamente o TKernelSU e restaure ao estado original após a próxima reinicialização.</string>
+    <string name="settings_uninstall_permanent_message">Desinstale o TKernelSU (root e todos os módulos) completamente e permanentemente.</string>
+    <string name="selected_lkm">LKM selecionado: %s</string>
+    <string name="flash_failed">Flash falhou</string>
     <string name="flashing">Flashando</string>
     <string name="flash_success">Flash bem-sucedido</string>
     <string name="save_log">Salvar registros</string>
@@ -78,11 +108,11 @@
     <string name="confirm">Confirmar</string>
     <string name="su_not_allowed">Não foi possível conceder acesso de SuperUsuário a %s</string>
     <string name="module_install_prompt_with_name">Os seguintes módulos serão instalados: %1$s</string>
-    <string name="settings_sucompat">Redirecionar binário su</string>
-    <string name="settings_sucompat_summary">Permite que aplicativos com permissão de Superusuário no Perfil do App obtenham um shell de superusuário executando /system/bin/su; efetivo apenas para novos processos.</string>
     <string name="settings_kernel_umount">Desmontar kernel</string>
     <string name="settings_kernel_umount_summary">Comportamento de desmontagem no nível do kernel controlado pelo TKernelSU</string>
     <string name="profile_flags_desc_no_new_privs">Impede uma escalada adicional de privilégios via TKernelSU no contexto deste perfil root.</string>
+    <string name="install_force_backup">Fazer backup como imagem original</string>
+    <string name="install_force_backup_summary">Certifique-se de que a imagem de boot selecionada seja a imagem original</string>
     <string name="home_device_model">Modelo do dispositivo</string>
     <string name="home_seccomp_status">Status do Seccomp</string>
     <string name="seccomp_status_not_supported">Sem suporte</string>
@@ -138,6 +168,7 @@
     <string name="jailbreak_mode">Modo Jailbreak</string>
     <string name="home_jailbreak">Jailbreak</string>
     <string name="jailbreak_timeout">O Jailbreak pode ter falhado, verifique os registros</string>
+    <string name="jailbreak_reboot_warning">Você está no modo Jailbreak. Reiniciar fará você perder o acesso root, e será necessário refazer o jailbreak após o dispositivo iniciar. Reiniciar mesmo assim?</string>
     <string name="safe_mode_module_disabled">A instalação de módulos está desativada no modo de segurança</string>
     <string name="home_gki_warning">A partir da v3.0.0, o modo de operação GKI será usado apenas em ambientes de teste. Não recomendamos o uso diário, e os arquivos de imagem não serão mais fornecidos.</string>
     <string name="profile_flags">Flags</string>
@@ -156,6 +187,11 @@
     <string name="home_pr_kernel_warning">O kernel foi compilado com suporte a assinatura de PR. Este não é um kernel de produção!</string>
     <string name="close">Fechar</string>
     <string name="external_link_open_failed">Não foi possível abrir o link</string>
+    <string name="jailbreak_flash_warning">Você está no **modo Jailbreak**. Fazer flash de uma partição em um dispositivo com **bootloader bloqueado** quebrará o AVB (Android Verified Boot) e pode fazer o dispositivo **não inicializar**.\n\nCertifique-se de que seu bootloader está desbloqueado antes de continuar!</string>
+    <string name="jailbreak_flash_warning_countdown">Continuar (%1$d)</string>
+    <string name="install_select_partition">Selecionar partição</string>
+    <string name="install_upload_lkm_file">Usar arquivo LKM local</string>
+    <string name="install_only_support_ko_file">Apenas arquivos .ko são suportados</string>
     <string name="settings_selinux_hide">Ocultar modificação do SELinux</string>
     <string name="settings_selinux_hide_summary">Impede que os aplicativos detectem modificações do SELinux</string>
     <string name="settings_selinux_hide_reboot_required">Reinicie para entrar em vigor</string>
@@ -165,9 +201,6 @@
     <string name="feature_status_unsupported_summary">O kernel não suporta este recurso</string>
     <string name="feature_status_managed_summary">Este recurso é gerenciado por um módulo</string>
     <string name="feature_status_forced_summary">Este recurso é forçado pela configuração de inicialização</string>
-    <string name="settings_mode_enable_by_default">Ativar (Padrão)</string>
-    <string name="settings_mode_disable_until_reboot">Desativar até reiniciar</string>
-    <string name="settings_mode_disable_always">Sempre desativar</string>
     <string name="processing">Processando…</string>
     <string name="refresh_pulling">Puxe para baixo para atualizar</string>
     <string name="refresh_release">Solte para atualizar</string>
@@ -226,6 +259,9 @@
     <string name="module_shortcut_permission_tip_default">Se a criação do atalho falhar, ative a permissão de atalho na tela inicial para este app nas configurações do sistema.</string>
     <string name="no_such_module">O módulo %s não existe</string>
     <string name="module_unavailable">O módulo %s está desativado, sendo atualizado ou aguardando remoção</string>
+    <string name="select_file_tip_nogki">Selecione o arquivo de imagem do dispositivo GKI que deseja corrigir!</string>
+    <string name="current_kmi">Versão do KMI deste dispositivo: %s</string>
+    <string name="current_device_kmi">KMI deste dispositivo</string>
     <string name="settings_enable_blur">Desfoque</string>
     <string name="settings_enable_blur_summary">Ativa o efeito de desfoque nas barras superior e inferior.</string>
     <string name="settings_floating_bottom_bar">Barra inferior flutuante</string>
@@ -304,4 +340,9 @@
     <string name="script_param_below_min">Deve ser no mínimo %d</string>
     <string name="script_param_above_max">Deve ser no máximo %d</string>
     <string name="script_param_invalid">Valor inválido</string>
+    <string name="settings_sucompat">Redirecionar binário su</string>
+    <string name="settings_sucompat_summary">Permite que aplicativos com permissão de Superusuário no Perfil do App obtenham um shell de superusuário executando /system/bin/su; efetivo apenas para novos processos.</string>
+    <string name="settings_mode_enable_by_default">Ativar (Padrão)</string>
+    <string name="settings_mode_disable_until_reboot">Desativar até reiniciar</string>
+    <string name="settings_mode_disable_always">Sempre desativar</string>
 </resources>

@@ -1,0 +1,47 @@
+name: Version Guard
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Validate Version.txt
+        run: |
+          set -eu
+
+          code="$(sed -n '1p' Version.txt | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//')"
+          name="$(sed -n '2p' Version.txt | tr -d '\r' | sed '1s/^\xEF\xBB\xBF//')"
+
+          case "$code" in
+            ''|*[!0-9]*)
+              echo "::error::Version.txt line 1 must be a positive integer, got '$code'"
+              exit 1
+              ;;
+          esac
+          if [ "$code" -le 0 ]; then
+            echo "::error::Version.txt line 1 must be greater than 0"
+            exit 1
+          fi
+
+          if [ -z "$name" ]; then
+            echo "::error::Version.txt line 2 (versionName) is empty"
+            exit 1
+          fi
+          case "$name" in
+            *[[:space:]]*)
+              echo "::error::versionName '$name' must not contain whitespace"
+              exit 1
+              ;;
+          esac
+
+          echo "Version.txt ok: $name (versionCode $code)"

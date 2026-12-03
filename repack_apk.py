@@ -320,7 +320,12 @@ def do_repack(args: argparse.Namespace) -> int:
         file_cfg = {}
     cfg = merge_config(file_cfg, args)
 
-    apk = find_latest_apk(cfg["app_build_type"])
+    if getattr(args, "apk", None):
+        apk = Path(args.apk).resolve()
+        if not apk.is_file():
+            raise FileNotFoundError(f"APK not found: {apk}")
+    else:
+        apk = find_latest_apk(cfg["app_build_type"])
     arch_filters = cfg.get("arch", [])
     if not arch_filters:
         inferred = collect_existing_arches(apk)
@@ -470,6 +475,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Disable strip even if config enables it",
     )
     repack.add_argument("-o", "--out-dir", help="Output directory override (default: dist)")
+    repack.add_argument("--apk", help="Explicit input APK path (default: latest under outputs)")
     repack.set_defaults(func=do_repack)
 
     return parser

@@ -14,6 +14,7 @@
 #include <linux/version.h>
 #include <linux/workqueue.h>
 
+#include "arch.h"
 #include "infra/symbol_resolver.h"
 #include "klog.h" // IWYU pragma: keep
 #include "selinux/selinux.h"

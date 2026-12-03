@@ -171,14 +171,14 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: manager-gradle
-          path: manager/app/build/outputs/apk/release/*.apk
+          path: manager/app/build/outputs/apk/**/*.apk
 
       - name: Upload mappings
         uses: actions/upload-artifact@v7
         if: ${{ ( github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' )) || github.ref_type == 'tag' }}
         with:
           name: "mappings"
-          path: "manager/app/build/outputs/mapping/release/"
+          path: "manager/app/build/outputs/mapping/"
 
   repack-manager:
     needs: [build-manager, build-ksud, generate-key]
@@ -224,13 +224,8 @@ jobs:
           name: ksud-riscv64-linux-android
           path: artifacts/ksud-riscv64-linux-android
 
-      - name: Place manager apk and ksud artifacts
+      - name: Place ksud artifacts
         run: |
-          mkdir -p manager/app/build/outputs/apk/release
-          APK=$(find artifacts/manager-gradle -type f -name "*.apk" | head -n 1)
-          test -n "$APK"
-          cp -f "$APK" manager/app/build/outputs/apk/release/
-
           mkdir -p target/aarch64-linux-android/release
           mkdir -p target/x86_64-linux-android/release
           mkdir -p target/riscv64-linux-android/release
@@ -273,17 +268,47 @@ jobs:
       - name: Repack and resign
         if: ${{ github.event_name == 'pull_request' || (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) || github.ref_type == 'tag' }}
         run: |
-          python3 repack_apk.py repack \
-            -b release \
-            -t release \
-            -a arm64-v8a \
-            -a x86_64 \
-            -a riscv64 \
-            -K "$SIGN_KEYSTORE_FILE" \
-            -A "$SIGN_KEY_ALIAS" \
-            -P "$SIGN_KEYSTORE_PASSWORD" \
-            -S "$SIGN_KEY_PASSWORD" \
-            --strip
+          VERSION=$(sed -n '2p' Version.txt | tr -d '\r')
+          mapfile -t APKS < <(find artifacts/manager-gradle -type f -name '*.apk')
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "::error::no APK found in manager-gradle artifact"
+            exit 1
+          fi
+          for apk in "${APKS[@]}"; do
+            # Prefer the artifact directory (outputs/apk/<flavor>/<buildType>/),
+            # fall back to the "app-<flavor>-<buildType>" file name.
+            case "$apk" in
+              */alpha/*) flavor=alpha ;;
+              */beta/*)  flavor=beta ;;
+              *)
+                base=$(basename "$apk" .apk)
+                flavor=${base#app-}
+                flavor=${flavor%-release}
+                ;;
+            esac
+            case "$flavor" in
+              alpha) name="TKernelSU-Alpha$VERSION" ;;
+              beta)  name="TKernelSU-Beta$VERSION" ;;
+              *)
+                echo "::error::cannot determine flavor for $apk (expected an alpha/ or beta/ output directory)"
+                exit 1
+                ;;
+            esac
+            echo "===== Repack $apk -> $name ====="
+            python3 repack_apk.py repack \
+              -b release \
+              -t release \
+              -a arm64-v8a \
+              -a x86_64 \
+              -a riscv64 \
+              -K "$SIGN_KEYSTORE_FILE" \
+              -A "$SIGN_KEY_ALIAS" \
+              -P "$SIGN_KEYSTORE_PASSWORD" \
+              -S "$SIGN_KEY_PASSWORD" \
+              --strip \
+              --apk "$apk" \
+              -n "$name"
+          done
 
       - name: Upload build artifact
         if: ${{ github.event_name == 'pull_request' || (github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) || github.ref_type == 'tag' }}
