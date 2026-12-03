@@ -20,11 +20,10 @@ pub enum FeatureId {
     // number unused so it is not recycled.
     HideProcModules = 10,
     AvcSilent = 11,
-    SyscallReinit = 14,
 }
 
 impl FeatureId {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 10] = [
         Self::SuCompat,
         Self::KernelUmount,
         Self::Sulog,
@@ -35,7 +34,6 @@ impl FeatureId {
         Self::SuCompatPath,
         Self::HideProcModules,
         Self::AvcSilent,
-        Self::SyscallReinit,
     ];
 
     pub const fn from_u32(id: u32) -> Option<Self> {
@@ -50,7 +48,6 @@ impl FeatureId {
             8 => Some(Self::SuCompatPath),
             10 => Some(Self::HideProcModules),
             11 => Some(Self::AvcSilent),
-            14 => Some(Self::SyscallReinit),
             _ => None,
         }
     }
@@ -67,7 +64,6 @@ impl FeatureId {
             Self::SuCompatPath => "su_compat_path",
             Self::HideProcModules => "hide_proc_modules",
             Self::AvcSilent => "avc_silent",
-            Self::SyscallReinit => "syscall_reinit",
         }
     }
 
@@ -99,9 +95,6 @@ impl FeatureId {
             Self::AvcSilent => {
                 "AVC Silent - drop denied audit records for vendor_hal_perf_default/system_server/app_zygote -> ksu, and for ksu as source"
             }
-            Self::SyscallReinit => {
-                "Syscall Reinit - retry installing the shared syscall dispatcher when boot-time setup failed"
-            }
         }
     }
 }
@@ -118,7 +111,6 @@ pub fn parse_feature_id(name: &str) -> Result<FeatureId> {
         "su_compat_path" | "8" => Ok(FeatureId::SuCompatPath),
         "hide_proc_modules" | "10" => Ok(FeatureId::HideProcModules),
         "avc_silent" | "11" => Ok(FeatureId::AvcSilent),
-        "syscall_reinit" | "14" => Ok(FeatureId::SyscallReinit),
         _ => bail!("Unknown feature: {name}"),
     }
 }

@@ -50,11 +50,4 @@ void ksu_syscall_table_unhook(int nr);
 void ksu_syscall_hook_init(void);
 void ksu_syscall_hook_exit(void);
 
-// Whether the shared dispatcher slot is installed and points at our handler.
-bool ksu_syscall_dispatcher_installed(void);
-
-// Retry installing the dispatcher when the boot-time attempt failed.
-// No-op if it is already installed. Returns 0 on success, negative errno.
-int ksu_syscall_hook_reinit(void);
-
 #endif

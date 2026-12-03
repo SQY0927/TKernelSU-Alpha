@@ -299,53 +299,17 @@ static void patch_abs_jump(const char *sym, void **patch_addr, void *target, cha
     }
 }
 
-bool ksu_syscall_dispatcher_installed(void)
-{
-    return ksu_syscall_table != NULL && ksu_dispatcher_nr >= 0 && ksu_dispatcher_nr < __NR_syscalls &&
-           READ_ONCE(ksu_syscall_table[ksu_dispatcher_nr]) == (sys_call_ptr_t)ksu_syscall_dispatcher;
-}
-
-static int ksu_syscall_dispatcher_install(void)
-{
-    int ni_slot = -1;
-
-    if (!ksu_syscall_table) {
-        ksu_syscall_table = (sys_call_ptr_t *)ksu_resolve_symbol_for_functable_hook("sys_call_table");
-        if (!ksu_syscall_table) {
-            printk(KERN_ERR "ksu: sys_call_table not found, syscall hooks disabled\n");
-            return -ENOENT;
-        }
-    }
-
-    if (ksu_syscall_dispatcher_installed())
-        return 0;
-
-    // Find one ni_syscall slot for the dispatcher
-    if (ksu_find_ni_syscall_slots(&ni_slot, 1) < 1) {
-        printk(KERN_ERR "ksu: no free ni_syscall slot for dispatcher\n");
-        return -ENOSPC;
-    }
-
-    ksu_dispatcher_nr = ni_slot;
-    ksu_syscall_table_hook(ksu_dispatcher_nr, (sys_call_ptr_t)ksu_syscall_dispatcher, NULL);
-    if (!ksu_syscall_dispatcher_installed()) {
-        printk(KERN_ERR "ksu: dispatcher patch failed at slot %d\n", ksu_dispatcher_nr);
-        ksu_dispatcher_nr = -1;
-        return -EIO;
-    }
-
-    return 0;
-}
-
 void __init __nocfi ksu_syscall_hook_init(void)
 {
+    int ni_slot;
+
     memset(syscall_hooks, 0, sizeof(syscall_hooks));
 
     ksu_syscall_table = (sys_call_ptr_t *)ksu_resolve_symbol_for_functable_hook("sys_call_table");
-    if (!ksu_syscall_table) {
-        printk(KERN_ERR "ksu: sys_call_table not found, syscall hooks disabled\n");
+    pr_info("sys_call_table=0x%lx\n", (unsigned long)ksu_syscall_table);
+
+    if (!ksu_syscall_table)
         return;
-    }
 
 #ifdef CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER
     patch_abs_jump("x64_sys_call", &x64_sys_call_patch_addr, my_x64_sys_call, x64_sys_call_patch_orig_insn);
@@ -364,18 +328,15 @@ void __init __nocfi ksu_syscall_hook_init(void)
 #endif
 #endif
 
-    if (ksu_syscall_dispatcher_install())
-        pr_err("syscall dispatcher is not available\n");
-}
+    // Find one ni_syscall slot for the dispatcher
+    if (ksu_find_ni_syscall_slots(&ni_slot, 1) < 1) {
+        pr_err("failed to find ni_syscall slot for dispatcher\n");
+        return;
+    }
 
-int ksu_syscall_hook_reinit(void)
-{
-    int ret = ksu_syscall_dispatcher_install();
-
-    if (!ret)
-        printk(KERN_INFO "ksu: syscall dispatcher installed at slot %d\n", ksu_dispatcher_nr);
-
-    return ret;
+    ksu_dispatcher_nr = ni_slot;
+    ksu_syscall_table_hook(ksu_dispatcher_nr, (sys_call_ptr_t)ksu_syscall_dispatcher, NULL);
+    pr_info("dispatcher installed at slot %d\n", ksu_dispatcher_nr);
 }
 
 void __exit ksu_syscall_hook_exit(void)

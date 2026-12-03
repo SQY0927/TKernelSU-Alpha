@@ -19,7 +19,6 @@
 #include "hook/setuid_hook.h"
 #include "hook/syscall_hook.h"
 #include "hook/syscall_event_bridge.h"
-#include "policy/feature.h"
 #if defined(__riscv)
 #include "hook/riscv64/syscall_regs.h"
 #endif
@@ -161,32 +160,6 @@ void ksu_syscall_hook_sucompat_path_set(bool enable)
     }
 }
 
-/*
- * Runtime retry for the shared syscall dispatcher. On some vendor kernels the
- * boot-time install fails (no free ni_syscall slot or a rejected text patch);
- * `ksud feature set syscall_reinit 1` re-runs it and returns the kernel errno.
- */
-static int syscall_reinit_feature_get(u64 *value)
-{
-    *value = ksu_syscall_dispatcher_installed() ? 1 : 0;
-    return 0;
-}
-
-static int syscall_reinit_feature_set(u64 value)
-{
-    if (!value)
-        return 0;
-
-    return ksu_syscall_hook_reinit();
-}
-
-static const struct ksu_feature_handler syscall_reinit_handler = {
-    .feature_id = KSU_FEATURE_SYSCALL_REINIT,
-    .name = "syscall_reinit",
-    .get_handler = syscall_reinit_feature_get,
-    .set_handler = syscall_reinit_feature_set,
-};
-
 void __init ksu_syscall_hook_manager_init(void)
 {
     int ret;
@@ -224,9 +197,6 @@ void __init ksu_syscall_hook_manager_init(void)
 
     ksu_setuid_hook_init();
     ksu_sucompat_init();
-
-    if (ksu_register_feature_handler(&syscall_reinit_handler))
-        pr_err("Failed to register syscall_reinit feature handler\n");
 }
 
 void __exit ksu_syscall_hook_manager_exit(void)
@@ -247,7 +217,6 @@ void __exit ksu_syscall_hook_manager_exit(void)
     ksu_unregister_syscall_hook(__NR_execve);
     ksu_unregister_syscall_hook(__NR_execveat);
     ksu_syscall_hook_sucompat_path_set(false);
-    ksu_unregister_feature_handler(KSU_FEATURE_SYSCALL_REINIT);
 
     ksu_syscall_hook_exit();
 

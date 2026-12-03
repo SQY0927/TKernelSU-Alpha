@@ -15,8 +15,7 @@ enum ksu_feature_id {
     // number unused so it is not recycled.
     KSU_FEATURE_HIDE_PROC_MODULES = 10,
     KSU_FEATURE_AVC_SILENT = 11,
-    KSU_FEATURE_SYSCALL_REINIT = 14,
-    KSU_FEATURE_MAX = 15
+    KSU_FEATURE_MAX = 12
 };
 
 #endif
