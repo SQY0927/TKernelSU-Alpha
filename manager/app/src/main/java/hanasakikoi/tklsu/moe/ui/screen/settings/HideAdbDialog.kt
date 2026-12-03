@@ -77,15 +77,12 @@ fun HideAdbDialog(onDismiss: () -> Unit) {
             val pm = context.packageManager
             val appList = pm.getInstalledPackages(0)
                 .asSequence()
-                .filter { pkg ->
-                    val ai = pkg.applicationInfo ?: return@filter false
-                    pkg.packageName != context.packageName &&
-                        (ai.flags and ApplicationInfo.FLAG_SYSTEM) == 0 &&
-                        (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0 &&
-                        (ai.flags and ApplicationInfo.FLAG_HAS_CODE) != 0
-                }
-                .map { pkg ->
-                    val ai = pkg.applicationInfo
+                .mapNotNull { pkg ->
+                    val ai = pkg.applicationInfo ?: return@mapNotNull null
+                    if (pkg.packageName == context.packageName) return@mapNotNull null
+                    if ((ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0) return@mapNotNull null
+                    if ((ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0) return@mapNotNull null
+                    if ((ai.flags and ApplicationInfo.FLAG_HAS_CODE) == 0) return@mapNotNull null
                     HideAdbApp(
                         uid = ai.uid,
                         label = pm.getApplicationLabel(ai).toString(),
