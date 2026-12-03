@@ -103,8 +103,13 @@ static write_op_fn orig_context_write, orig_access_write;
 
 static ssize_t my_write_context(struct file *file, char *buf, size_t size)
 {
-    // apply to all app uids
-    if (likely(current_uid().val < 10000)) {
+    /*
+     * DirtySepolicy-style probes run inside the App Zygote (uid 1000,
+     * app_zygote domain), which holds security { check_context } without
+     * being root. Only real root callers may see the live policy; everyone
+     * else is answered from the stock backup.
+     */
+    if (likely(current_uid().val == 0) || !backup_sepolicy) {
         return orig_context_write(file, buf, size);
     }
     char *canon = NULL;
@@ -141,8 +146,8 @@ out:
 
 static ssize_t my_write_access(struct file *file, char *buf, size_t size)
 {
-    // apply to all app uids
-    if (likely(current_uid().val < 10000)) {
+    /* Same rule as context_write: root sees live policy, everyone else stock. */
+    if (likely(current_uid().val == 0) || !backup_sepolicy) {
         return orig_access_write(file, buf, size);
     }
     char *scon = NULL, *tcon = NULL;
@@ -508,7 +513,7 @@ static int my_sel_open_handle_status(struct inode *inode, struct file *filp)
      * If the stock helper fails, fall back to the fake page for app uids as
      * before: hiding the status must not turn a working open into -ENOMEM.
      */
-    if (ksu_selinux_hide_enabled && current_uid().val >= 10000 && fake_status) {
+    if (ksu_selinux_hide_enabled && current_uid().val != 0 && fake_status) {
         filp->private_data = fake_status;
         if (ret)
             ret = 0;

@@ -86,6 +86,15 @@ pub fn ensure_dir_exists<T: AsRef<Path>>(dir: T) -> Result<()> {
     }
 }
 
+/// Keep /data/adb traversable. The kernel hides it from unprivileged apps,
+/// while the su entry under /data/adb/ksu still needs a real reachable mode.
+/// This also repairs a directory that was left too strict by an earlier chmod.
+pub fn restore_adb_dir_mode() {
+    for path in [defs::ADB_DIR, defs::MODULE_DIR, defs::WORKING_DIR] {
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
 pub fn ensure_binary<T: AsRef<Path>>(
     path: T,
     contents: &[u8],
