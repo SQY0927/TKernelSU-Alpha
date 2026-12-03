@@ -420,6 +420,10 @@ static int hide_task_readdir_entry(struct kretprobe_instance *ri, struct pt_regs
 
     *(int *)ri->data = -1;
 
+    /* Without a resolved ksu SID every entry is passed through; skip the lock. */
+    if (!READ_ONCE(hide_task_ksu_sid))
+        return 1;
+
     if (!regs)
         return 1;
 

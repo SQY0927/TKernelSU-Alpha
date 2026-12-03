@@ -20,10 +20,12 @@ pub enum FeatureId {
     // number unused so it is not recycled.
     HideProcModules = 10,
     AvcSilent = 11,
+    SpoofUname = 12,
+    HideCmdline = 13,
 }
 
 impl FeatureId {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::SuCompat,
         Self::KernelUmount,
         Self::Sulog,
@@ -33,6 +35,8 @@ impl FeatureId {
         Self::HideKallsyms,
         Self::SuCompatPath,
         Self::HideProcModules,
+        Self::SpoofUname,
+        Self::HideCmdline,
     ];
 
     pub const fn from_u32(id: u32) -> Option<Self> {
@@ -47,6 +51,8 @@ impl FeatureId {
             8 => Some(Self::SuCompatPath),
             10 => Some(Self::HideProcModules),
             11 => Some(Self::AvcSilent),
+            12 => Some(Self::SpoofUname),
+            13 => Some(Self::HideCmdline),
             _ => None,
         }
     }
@@ -63,6 +69,8 @@ impl FeatureId {
             Self::SuCompatPath => "su_compat_path",
             Self::HideProcModules => "hide_proc_modules",
             Self::AvcSilent => "avc_silent",
+            Self::SpoofUname => "spoof_uname",
+            Self::HideCmdline => "hide_cmdline",
         }
     }
 
@@ -94,6 +102,8 @@ impl FeatureId {
             Self::AvcSilent => {
                 "AVC Silent - removed; the kernel no longer provides a handler (id kept for config compatibility)"
             }
+            Self::SpoofUname => "Spoof Uname - fake kernel release/version strings",
+            Self::HideCmdline => "Hide Cmdline - sanitize kernel command line for unprivileged readers",
         }
     }
 }
@@ -110,6 +120,8 @@ pub fn parse_feature_id(name: &str) -> Result<FeatureId> {
         "su_compat_path" | "8" => Ok(FeatureId::SuCompatPath),
         "hide_proc_modules" | "10" => Ok(FeatureId::HideProcModules),
         "avc_silent" | "11" => Ok(FeatureId::AvcSilent),
+        "spoof_uname" | "12" => Ok(FeatureId::SpoofUname),
+        "hide_cmdline" | "13" => Ok(FeatureId::HideCmdline),
         _ => bail!("Unknown feature: {name}"),
     }
 }
