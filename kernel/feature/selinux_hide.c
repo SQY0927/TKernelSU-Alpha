@@ -550,7 +550,11 @@ static void initialize_fake_status()
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 10, 0)
     new_status->sequence = 4;
 #else
-    new_status->sequence = 0;
+    /*
+     * Stock boots end below 6.10 with one policy load and one setenforce:
+     * policyload = 1, sequence = 2.
+     */
+    new_status->sequence = 2;
 #endif
     new_status->policyload = KSU_FAKE_POLICYLOAD;
     if (ksu_late_loaded && !new_status->enforcing) {
