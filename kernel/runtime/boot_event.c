@@ -1,5 +1,4 @@
 #include "feature/selinux_hide.h"
-#include "feature/hide_lsposed.h"
 #include <linux/err.h>
 #include <linux/fs.h>
 #include <linux/namei.h>
@@ -33,8 +32,6 @@ void on_post_fs_data(void)
     // Sanity check for safe mode only needs early-boot input samples.
     ksu_stop_input_hook_runtime();
     ksu_selinux_hide_handle_post_fs_data();
-    // /data is ready now, install the LSPosed rule-file filter.
-    ksu_hide_lsposed_init();
     // retry forced features which failed at second stage
     ksu_feature_apply_forced();
 }

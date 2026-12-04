@@ -95,51 +95,11 @@ static write_op_fn orig_context_write, orig_access_write;
 #define ksu_security_validate_transition_compat(...) security_validate_transition(&selinux_state, __VA_ARGS__)
 #endif
 
-/*
- * App-visible policy views are forged to look like a stock boot: one policy
- * load, and no LSPosed-added permission bits. Enforcement and root/ksud keep
- * the real policy, so LSPosed itself keeps working.
- */
-#define KSU_FAKE_POLICYLOAD 1
-#define KSU_SYSTEM_SERVER "system_server"
-
-#ifndef SECCLASS_PROCESS
-#define SECCLASS_PROCESS 2
-#endif
-#ifndef PROCESS__EXECMEM
-#define PROCESS__EXECMEM 0x02000000
-#endif
-
-static bool selinux_hide_contains(const char *str, size_t size, const char *token, size_t token_len);
-
-static ssize_t hide_lsposed_rewrite_access(char *buf, ssize_t length, const char *tcon, size_t tconlen, u16 tclass)
-{
-    unsigned int allowed, field2, auditallow, auditdeny, seqno, flags;
-
-    if (length <= 0)
-        return length;
-
-    if (sscanf(buf, "%x %x %x %x %u %x", &allowed, &field2, &auditallow, &auditdeny, &seqno, &flags) != 6)
-        return length;
-
-    seqno = KSU_FAKE_POLICYLOAD;
-
-    if (tclass == SECCLASS_PROCESS &&
-        selinux_hide_contains(tcon, tconlen, KSU_SYSTEM_SERVER, sizeof(KSU_SYSTEM_SERVER) - 1))
-        allowed &= ~PROCESS__EXECMEM;
-
-    return scnprintf(buf, SIMPLE_TRANSACTION_LIMIT, "%x %x %x %x %u %x", allowed, field2, auditallow, auditdeny, seqno,
-                     flags);
-}
-
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 #define ksu_task_security_struct task_security_struct
 #else
 #define ksu_task_security_struct cred_security_struct
 #endif
-
-static bool selinux_hide_mentions_ksu(const char *str, size_t size);
-static bool selinux_hide_mentions_lsposed(const char *str, size_t size);
 
 static ssize_t my_write_context(struct file *file, char *buf, size_t size)
 {
@@ -150,13 +110,6 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
     char *canon = NULL;
     u32 sid, len;
     ssize_t length;
-
-    /* Normal contexts must see the live policy, not the backup. */
-    if (!selinux_hide_mentions_ksu(buf, size) && !selinux_hide_mentions_lsposed(buf, size))
-        return orig_context_write(file, buf, size);
-
-    if (selinux_hide_mentions_lsposed(buf, size))
-        return -EINVAL;
 
     length =
         ksu_avc_has_perm_compat(current_sid(), SECINITSID_SECURITY, SECCLASS_SECURITY, SECURITY__CHECK_CONTEXT, NULL);
@@ -219,22 +172,6 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
     sconlen = strlen(scon);
     tconlen = strlen(tcon);
 
-    /* LSPosed types are hidden from app uids even if the backup has them. */
-    if (selinux_hide_mentions_lsposed(scon, sconlen) || selinux_hide_mentions_lsposed(tcon, tconlen)) {
-        length = -EINVAL;
-        goto out;
-    }
-
-    /* Normal contexts must see the live policy, not the backup. */
-    if (!selinux_hide_mentions_ksu(scon, sconlen) && !selinux_hide_mentions_ksu(tcon, tconlen)) {
-        ssize_t ret = orig_access_write(file, buf, size);
-
-        ret = hide_lsposed_rewrite_access(buf, ret, tcon, tconlen, tclass);
-        kfree(tcon);
-        kfree(scon);
-        return ret;
-    }
-
     length =
         security_context_to_sid_with_policy(backup_sepolicy, scon, sconlen, &ssid, SECSID_NULL, GFP_KERNEL, NULL, NULL);
     if (length) {
@@ -250,7 +187,7 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
     security_compute_av_user_with_policy(backup_sepolicy, ssid, tsid, tclass, &avd);
 
     // stock reads 1; a loader load_policy may have bumped the backup before we load
-    avd.seqno = KSU_FAKE_POLICYLOAD;
+    avd.seqno = 1;
     length = scnprintf(buf, SIMPLE_TRANSACTION_LIMIT, "%x %x %x %x %u %x", avd.allowed, 0xffffffff, avd.auditallow,
                        avd.auditdeny, avd.seqno, avd.flags);
 out:
@@ -308,29 +245,19 @@ typedef int (*setprocattr_fn)(const char *name, void *value, size_t size);
  * must take the stock path unchanged, otherwise merely writing attr/current
  * gains a measurable delay that timing checks can pick up.
  */
-static bool selinux_hide_contains(const char *str, size_t size, const char *token, size_t token_len)
+static bool selinux_hide_mentions_ksu(const char *str, size_t size)
 {
     size_t i;
 
-    if (size < token_len)
+    if (size < 3)
         return false;
 
-    for (i = 0; i + token_len <= size; i++) {
-        if (!memcmp(str + i, token, token_len))
+    for (i = 0; i + 3 <= size; i++) {
+        if (str[i] == 'k' && str[i + 1] == 's' && str[i + 2] == 'u')
             return true;
     }
 
     return false;
-}
-
-static bool selinux_hide_mentions_ksu(const char *str, size_t size)
-{
-    return selinux_hide_contains(str, size, "ksu", 3);
-}
-
-static bool selinux_hide_mentions_lsposed(const char *str, size_t size)
-{
-    return selinux_hide_contains(str, size, "lsposed", 7);
 }
 
 static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
@@ -373,12 +300,8 @@ static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
     }
 
     /* Stock contexts never mention our private types; skip the lookup. */
-    if (!selinux_hide_mentions_ksu(str, size) && !selinux_hide_mentions_lsposed(str, size)) {
+    if (!selinux_hide_mentions_ksu(str, size)) {
         goto call_orig;
-    }
-
-    if (selinux_hide_mentions_lsposed(str, size)) {
-        return -ENOENT;
     }
 
     /*
@@ -542,23 +465,21 @@ static void initialize_fake_status()
 
     struct selinux_kernel_status *new_status = page_address(new_page);
     memcpy(new_status, status, sizeof(*status));
-    /*
-     * Keep policyload in sync with the forged access seqno on every boot
-     * mode, otherwise app queries and /sys/fs/selinux/status disagree.
-     * sequence keeps the stock value for the kernel version.
-     */
+    if (ksu_late_loaded) {
+        // In late_load mode the loader may have reloaded sepolicy before us,
+        // so the captured page is not stock. Serve what a stock boot ends
+        // with instead: creation sentinel below 6.10, one load plus one
+        // setenforce above.
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 10, 0)
-    new_status->sequence = 4;
+        new_status->sequence = 4;
+        new_status->policyload = 1;
 #else
-    /*
-     * Stock boots end below 6.10 with one policy load and one setenforce:
-     * policyload = 1, sequence = 2.
-     */
-    new_status->sequence = 2;
+        new_status->sequence = 0;
+        new_status->policyload = 0;
 #endif
-    new_status->policyload = KSU_FAKE_POLICYLOAD;
-    if (ksu_late_loaded && !new_status->enforcing) {
-        new_status->enforcing = 1;
+        if (!new_status->enforcing) {
+            new_status->enforcing = 1;
+        }
     }
 
     fake_status = new_page;
