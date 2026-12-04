@@ -17,7 +17,6 @@ pub fn on_post_fs_data() -> Result<()> {
     ksucalls::report_post_fs_data();
 
     utils::umask(0);
-    utils::restore_adb_dir_mode();
 
     // Clear all temporary module configs early
     if let Err(e) = crate::module_config::clear_all_temp_configs() {

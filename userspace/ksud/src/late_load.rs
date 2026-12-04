@@ -80,7 +80,6 @@ pub fn run(package_name: &String, kmi: Option<String>, allow_shell: bool) -> Res
     utils::reset_std()?;
 
     utils::umask(0);
-    utils::restore_adb_dir_mode();
 
     if let Err(e) = crate::module_config::clear_all_temp_configs() {
         warn!("clear temp configs failed: {e}");
