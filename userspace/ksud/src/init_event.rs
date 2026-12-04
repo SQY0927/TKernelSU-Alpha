@@ -18,9 +18,6 @@ pub fn on_post_fs_data() -> Result<()> {
 
     utils::umask(0);
     utils::restore_adb_dir_mode();
-    if let Err(e) = crate::hide_adb::load() {
-        warn!("load hide_adb list failed: {e}");
-    }
 
     // Clear all temporary module configs early
     if let Err(e) = crate::module_config::clear_all_temp_configs() {

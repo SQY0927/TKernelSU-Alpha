@@ -27,7 +27,6 @@
 #include "feature/selinux_hide.h"
 #include "feature/module_blacklist.h"
 #include "feature/shell_su_adb_only.h"
-#include "feature/hide_adb.h"
 #include "infra/symbol_resolver.h"
 #include "preinit/preinit.h"
 // ---- 新增头文件 ----
@@ -206,8 +205,6 @@ int __init kernelsu_init(void)
     ksu_hide_mount_init();
     ksu_hide_maps_init();
     ksu_hide_task_init();
-    // In boot mode /data is not mounted yet; on_post_fs_data() retries.
-    ksu_hide_adb_init();
 
     ksu_supercalls_init();
     ksu_app_profile_init();
@@ -294,7 +291,6 @@ void __exit kernelsu_exit(void)
     ksu_hide_mount_exit();
     ksu_hide_maps_exit();
     ksu_hide_task_exit();
-    ksu_hide_adb_exit();
     ksu_hide_proc_modules_exit();
     ksu_hide_kallsyms_exit();
 

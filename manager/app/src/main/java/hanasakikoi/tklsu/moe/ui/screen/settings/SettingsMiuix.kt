@@ -437,19 +437,6 @@ fun SettingPagerMiuix(
                             .padding(vertical = 12.dp)
                             .fillMaxWidth(),
                     ) {
-                        val hideAdb = stringResource(id = R.string.settings_hide_adb)
-                        ArrowPreference(
-                            title = hideAdb,
-                            startAction = {
-                                Icon(
-                                    Icons.Rounded.VisibilityOff,
-                                    modifier = Modifier.padding(end = 6.dp),
-                                    contentDescription = hideAdb,
-                                    tint = colorScheme.onBackground
-                                )
-                            },
-                            onClick = actions.onOpenHideAdb,
-                        )
                         ArrowPreference(
                             title = stringResource(id = R.string.send_log),
                             startAction = {

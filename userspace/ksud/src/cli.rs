@@ -123,12 +123,6 @@ enum Commands {
         command: Sepolicy,
     },
 
-    /// Hide /data/adb from selected app uids
-    HideAdb {
-        #[command(subcommand)]
-        command: HideAdb,
-    },
-
     /// Manage App Profiles
     Profile {
         #[command(subcommand)]
@@ -306,21 +300,6 @@ enum Sepolicy {
         /// sepolicy statements
         sepolicy: String,
     },
-}
-
-#[derive(clap::Subcommand, Debug)]
-enum HideAdb {
-    /// Replace the uid list (no uid clears it)
-    Set {
-        #[arg(num_args = 0..)]
-        uids: Vec<u32>,
-    },
-
-    /// Print the persistent uid list
-    List,
-
-    /// Clear the uid list
-    Clear,
 }
 
 #[derive(clap::Subcommand, Debug)]
@@ -711,14 +690,6 @@ pub fn run() -> Result<()> {
             Sepolicy::Apply { file } => crate::sepolicy::apply_file(file),
             Sepolicy::Check { sepolicy } => crate::sepolicy::check_rule(&sepolicy),
         },
-        #[cfg(target_os = "android")]
-        Commands::HideAdb { command } => match command {
-            HideAdb::Set { uids } => crate::hide_adb::set(&uids),
-            HideAdb::List => crate::hide_adb::list(),
-            HideAdb::Clear => crate::hide_adb::clear(),
-        },
-        #[cfg(not(target_os = "android"))]
-        Commands::HideAdb { .. } => anyhow::bail!("hide-adb is only available on Android"),
         Commands::LateLoad {
             magica,
             allow_shell,

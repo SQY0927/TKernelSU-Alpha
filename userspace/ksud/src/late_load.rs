@@ -117,9 +117,6 @@ pub fn run(package_name: &String, kmi: Option<String>, allow_shell: bool) -> Res
     if let Err(e) = crate::feature::init_features() {
         warn!("init features failed: {e}");
     }
-    if let Err(e) = crate::hide_adb::load() {
-        warn!("load hide_adb list failed: {e}");
-    }
 
     // 8. Execute late-load stage scripts with a shared boot deadline
     let wait = ScriptWait::Until(Instant::now() + defs::BOOT_STAGE_TIMEOUT);

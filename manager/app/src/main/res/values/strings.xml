@@ -70,12 +70,6 @@
     <string name="module_repo_attestation">Build provenance (attestation)</string>
     <string name="module_repo_release_page">Release page</string>
     <string name="confirm">Confirm</string>
-    <string name="settings_hide_adb">Hide LSPosed module</string>
-    <string name="settings_hide_adb_summary">Selected apps cannot see /data/adb/modules/zygisk_lsposed.</string>
-    <string name="settings_hide_adb_search">Search apps</string>
-    <string name="settings_hide_adb_empty">No selectable apps</string>
-    <string name="settings_hide_adb_save">Save</string>
-    <string name="settings_hide_adb_cancel">Cancel</string>
     <string name="uninstall">Uninstall</string>
     <string name="module_install">Install</string>
     <string name="install">Install</string>

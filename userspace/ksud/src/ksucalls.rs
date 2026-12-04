@@ -289,21 +289,6 @@ pub fn set_feature(feature_id: u32, value: u64) -> Result<()> {
     Ok(())
 }
 
-/// Replace the uid list whose /data/adb view is hidden.
-pub fn set_hide_adb_uids(uids: &[u32]) -> Result<()> {
-    let mut cmd = ksu_uapi::ksu_hide_adb_uids_cmd {
-        count: 0,
-        uids: [0u32; 64],
-    };
-    if uids.len() > cmd.uids.len() {
-        bail!("too many uids for hide_adb list");
-    }
-    cmd.count = uids.len() as u32;
-    cmd.uids[..uids.len()].copy_from_slice(uids);
-    ksuctl(ksu_uapi::KSU_IOCTL_SET_HIDE_ADB_UIDS, &raw mut cmd)?;
-    Ok(())
-}
-
 pub fn get_wrapped_fd(fd: RawFd) -> Result<RawFd> {
     let mut cmd = ksu_uapi::ksu_get_wrapper_fd_cmd {
         fd: fd as u32,
