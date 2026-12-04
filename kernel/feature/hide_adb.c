@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Hide /data/adb and its children from an explicit uid list only.
+ * Hide the LSPosed module directory from an explicit uid list only.
  *
  * The list is empty by default, so nothing is hidden and no app (including
  * every process Zygisk/LSPosed injects into) is affected. UIDs are added by
  * the manager through KSU_IOCTL_SET_HIDE_ADB_UIDS.
  *
- * This cannot be a blanket uid >= 10000 rule: Zygisk and LSPosed inject code
- * into ordinary app processes, and that code reads /data/adb/modules as the
- * app uid. Hiding it from all apps breaks every injected process.
+ * Only /data/adb/modules/zygisk_lsposed is filtered. Hiding /data/adb itself,
+ * or modules/, breaks apps that legitimately traverse and enumerate them
+ * during startup (the detector included), so the filter targets exactly the
+ * path the LSPosed file check reads.
  *
  * The directory inodes get a private copy of i_op; lookup and permission
  * answer -ENOENT for listed uids. Both callbacks are needed because lookup
@@ -39,11 +40,7 @@
 #define HIDE_ADB_BITS HIDE_ADB_UID_RANGE
 
 static const char *hide_adb_paths[] = {
-    "/data/adb",
-    "/data/adb/ksu",
-    "/data/adb/modules",
-    "/data/adb/modules_update",
-    "/data/adb/metamodule",
+    "/data/adb/modules/zygisk_lsposed",
 };
 
 #define KSU_HIDE_ADB_TARGETS ARRAY_SIZE(hide_adb_paths)
