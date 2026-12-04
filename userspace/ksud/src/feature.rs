@@ -87,8 +87,8 @@ pub fn load_binary_config() -> Result<HashMap<u32, u64>> {
         features.insert(id, value);
     }
 
-    // Legacy id: the kernel-side AVC handler was removed, only persisted
-    // state from older manager builds can still carry it.
+    // avc_silent is fixed at enforce by the kernel; drop modes persisted by
+    // older manager builds that still exposed the mode switches.
     features.remove(&(FeatureId::AvcSilent as u32));
 
     log::info!("Loaded {} features from config", features.len());

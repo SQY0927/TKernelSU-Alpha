@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use log::{info, warn};
-use std::ffi::CString;
+use rustix::cstr;
 use std::{process::Command, time::Instant};
 
 use crate::module::{ScriptWait, handle_updated_modules, prune_modules};
@@ -59,18 +59,12 @@ pub fn run(package_name: &String, kmi: Option<String>, allow_shell: bool) -> Res
         // 4. Load kernelsu.ko from memory with manual relocation
         info!("Loading kernelsu.ko for KMI {kmi}...");
         // bundled flag is meaningless in jailbreak mode since we can't flash boot to update it.
-        // LKM builds delete their kobject, so /sys/module parameters do not
-        // exist; a marker file is the only way to turn kernel logging on for
-        // diagnostics without rebuilding.
-        let mut module_params = String::new();
-        if allow_shell {
-            module_params.push_str("allow_shell=1 ");
-        }
-        if std::path::Path::new("/data/adb/ksu/debug_log").exists() {
-            module_params.push_str("ksu_debug_log=1 ");
-        }
-        let params = CString::new(module_params.trim_end()).context("Invalid module params")?;
-        ksuinit::load_module(&ko_data, params.as_c_str()).context("Failed to load kernelsu.ko")?;
+        let params = if allow_shell {
+            cstr!("allow_shell=1")
+        } else {
+            cstr!("")
+        };
+        ksuinit::load_module(&ko_data, params).context("Failed to load kernelsu.ko")?;
         info!("kernelsu.ko loaded successfully!");
         dump_process_info("after load_module");
     }

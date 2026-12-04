@@ -37,10 +37,7 @@ static int parse_feature_id(const char *name, u32 *id)
     u32 i;
 
     if (!kstrtou32(name, 10, id)) {
-        /* Reject ids that exist in the ABI but have no registered name. */
-        if (*id >= KSU_FEATURE_MAX || !feature_names[*id])
-            return -EINVAL;
-        return 0;
+        return *id < KSU_FEATURE_MAX ? 0 : -EINVAL;
     }
 
     for (i = 0; i < KSU_FEATURE_MAX; i++) {

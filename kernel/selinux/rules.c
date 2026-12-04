@@ -173,10 +173,6 @@ void apply_kernelsu_rules()
      *   - system_server / app_zygote / vendor_hal_perf_default 作为来源；
      *   - ksu / su 作为来源（permissive 下的拒绝记录）；
      *   - 任何来源以 ksu 域、ksu_file 或 su 为目标的拒绝记录。
-     *
-     * 注意：target 传 ALL 时 add_rule_raw 只展开“带属性的类型”。Android
-     * 策略里几乎所有类型都至少带一个属性，未带属性的极少数类型不会被这条
-     * 规则覆盖；如果实测仍看到个别 ksu AVC，再按实际 scontext/tcontext 补规则。
      */
     {
         static const char *const audit_silent_sources[] = {

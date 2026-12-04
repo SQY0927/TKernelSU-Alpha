@@ -12,9 +12,6 @@
  * below and are dropped unless explicitly enabled at load time:
  *   built-in: kernelsu.ksu_debug_log=1 on the kernel command line
  *   module:   insmod kernelsu.ko ksu_debug_log=1
- *   late-load: create /data/adb/ksu/debug_log before jailbreaking; ksud passes
- *              ksu_debug_log=1 because the module kobject is deleted in LKM
- *              builds, so /sys/module parameters are unavailable.
  */
 extern bool ksu_debug_log;
 

@@ -420,10 +420,6 @@ static int hide_task_readdir_entry(struct kretprobe_instance *ri, struct pt_regs
 
     *(int *)ri->data = -1;
 
-    /* Without a resolved ksu SID every entry is passed through; skip the lock. */
-    if (!READ_ONCE(hide_task_ksu_sid))
-        return 1;
-
     if (!regs)
         return 1;
 
@@ -512,18 +508,6 @@ static int hide_task_install_readdir(void)
         return ret;
 
     WRITE_ONCE(hide_task_readdir_registered, true);
-
-#ifdef MODULE
-    /*
-     * proc_pid_readdir hands ctx->actor over to our filldir; if the module
-     * were unloaded while a readdir is still in flight, the next actor call
-     * would jump into freed code. Keep a reference for the lifetime of the
-     * hook so rmmod fails instead of crashing.
-     */
-    if (!try_module_get(THIS_MODULE))
-        pr_warn("hide_task: cannot pin module, readdir hook is unsafe to unload\n");
-#endif
-
     return 0;
 }
 

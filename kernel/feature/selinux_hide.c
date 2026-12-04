@@ -238,28 +238,6 @@ static u32 ptrace_parent_sid(void)
 }
 
 typedef int (*setprocattr_fn)(const char *name, void *value, size_t size);
-
-/*
- * Only contexts that name a KernelSU-private type need the expensive
- * backup-policy lookup below. Everything else (untrusted_app, priv_app, ...)
- * must take the stock path unchanged, otherwise merely writing attr/current
- * gains a measurable delay that timing checks can pick up.
- */
-static bool selinux_hide_mentions_ksu(const char *str, size_t size)
-{
-    size_t i;
-
-    if (size < 3)
-        return false;
-
-    for (i = 0; i + 3 <= size; i++) {
-        if (str[i] == 'k' && str[i + 1] == 's' && str[i + 2] == 'u')
-            return true;
-    }
-
-    return false;
-}
-
 static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
 {
     char *str = value;
@@ -296,11 +274,6 @@ static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
         size--;
     }
     if (!size) {
-        goto call_orig;
-    }
-
-    /* Stock contexts never mention our private types; skip the lookup. */
-    if (!selinux_hide_mentions_ksu(str, size)) {
         goto call_orig;
     }
 
@@ -494,26 +467,18 @@ typedef int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp)
 static sel_open_handle_status_fn orig_sel_open_handle_status, *sel_open_handle_status_slot;
 static int my_sel_open_handle_status(struct inode *inode, struct file *filp)
 {
-    int ret = orig_sel_open_handle_status(inode, filp);
+    if (likely(current_uid().val >= 10000 && ksu_selinux_hide_enabled)) {
+        void *data = fake_status;
+        if (data) {
+            filp->private_data = data;
+            return 0;
+        }
+    }
 
+    int ret = orig_sel_open_handle_status(inode, filp);
     if (static_branch_unlikely(&fake_status_initialize_key) && !ret && !fake_status) {
         initialize_fake_status();
     }
-
-    /*
-     * Keep the stock work above (and therefore its timing) and only swap the
-     * page that mmap() will expose. Returning early here used to make the open
-     * path measurably faster than the original, which is itself a fingerprint.
-     *
-     * If the stock helper fails, fall back to the fake page for app uids as
-     * before: hiding the status must not turn a working open into -ENOMEM.
-     */
-    if (ksu_selinux_hide_enabled && current_uid().val >= 10000 && fake_status) {
-        filp->private_data = fake_status;
-        if (ret)
-            ret = 0;
-    }
-
     return ret;
 }
 

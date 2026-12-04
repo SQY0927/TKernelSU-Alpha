@@ -524,18 +524,7 @@ static void ksu_install_rc_hook(struct file *file)
 
 static void ksu_handle_sys_read(unsigned int fd, char __user **buf_ptr, size_t *count_ptr)
 {
-    struct file *file;
-
-    /*
-     * is_init_rc() rejects every task whose tgid != 1 before touching the
-     * file, so checking the same condition here is equivalent and keeps the
-     * read() hot path free of fget/fput for all other processes.
-     */
-    if (unlikely(current->tgid != 1)) {
-        return;
-    }
-
-    file = fget(fd);
+    struct file *file = fget(fd);
     if (!file) {
         return;
     }
@@ -690,16 +679,8 @@ static long ksu_sys_fstat(const struct pt_regs *regs)
     void __user *statbuf = (void __user *)PT_REGS_PARM2(regs);
     bool is_rc = false;
     long ret;
-    struct file *file;
 
-    /*
-     * Same shortcut as the read hook: is_init_rc() bails out on tgid != 1
-     * first, so non-init tasks can skip the fget/fput entirely.
-     */
-    if (unlikely(current->tgid != 1))
-        return orig_sys_fstat(regs);
-
-    file = fget(fd);
+    struct file *file = fget(fd);
     if (file) {
         if (is_init_rc(file)) {
             pr_info("stat init.rc");
