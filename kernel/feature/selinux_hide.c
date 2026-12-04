@@ -111,6 +111,13 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
     u32 sid, len;
     ssize_t length;
 
+    /* Normal contexts must see the live policy, not the backup. */
+    if (!selinux_hide_mentions_ksu(buf, size) && !selinux_hide_mentions_lsposed(buf, size))
+        return orig_context_write(file, buf, size);
+
+    if (selinux_hide_mentions_lsposed(buf, size))
+        return -EINVAL;
+
     length =
         ksu_avc_has_perm_compat(current_sid(), SECINITSID_SECURITY, SECCLASS_SECURITY, SECURITY__CHECK_CONTEXT, NULL);
     if (length)
@@ -171,6 +178,19 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
 
     sconlen = strlen(scon);
     tconlen = strlen(tcon);
+
+    /* LSPosed types are hidden from app uids even if the backup has them. */
+    if (selinux_hide_mentions_lsposed(scon, sconlen) || selinux_hide_mentions_lsposed(tcon, tconlen)) {
+        length = -EINVAL;
+        goto out;
+    }
+
+    /* Normal contexts must see the live policy, not the backup. */
+    if (!selinux_hide_mentions_ksu(scon, sconlen) && !selinux_hide_mentions_ksu(tcon, tconlen)) {
+        kfree(tcon);
+        kfree(scon);
+        return orig_access_write(file, buf, size);
+    }
 
     length =
         security_context_to_sid_with_policy(backup_sepolicy, scon, sconlen, &ssid, SECSID_NULL, GFP_KERNEL, NULL, NULL);
@@ -245,19 +265,29 @@ typedef int (*setprocattr_fn)(const char *name, void *value, size_t size);
  * must take the stock path unchanged, otherwise merely writing attr/current
  * gains a measurable delay that timing checks can pick up.
  */
-static bool selinux_hide_mentions_ksu(const char *str, size_t size)
+static bool selinux_hide_contains(const char *str, size_t size, const char *token, size_t token_len)
 {
     size_t i;
 
-    if (size < 3)
+    if (size < token_len)
         return false;
 
-    for (i = 0; i + 3 <= size; i++) {
-        if (str[i] == 'k' && str[i + 1] == 's' && str[i + 2] == 'u')
+    for (i = 0; i + token_len <= size; i++) {
+        if (!memcmp(str + i, token, token_len))
             return true;
     }
 
     return false;
+}
+
+static bool selinux_hide_mentions_ksu(const char *str, size_t size)
+{
+    return selinux_hide_contains(str, size, "ksu", 3);
+}
+
+static bool selinux_hide_mentions_lsposed(const char *str, size_t size)
+{
+    return selinux_hide_contains(str, size, "lsposed", 7);
 }
 
 static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
@@ -300,8 +330,12 @@ static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
     }
 
     /* Stock contexts never mention our private types; skip the lookup. */
-    if (!selinux_hide_mentions_ksu(str, size)) {
+    if (!selinux_hide_mentions_ksu(str, size) && !selinux_hide_mentions_lsposed(str, size)) {
         goto call_orig;
+    }
+
+    if (selinux_hide_mentions_lsposed(str, size)) {
+        return -ENOENT;
     }
 
     /*
