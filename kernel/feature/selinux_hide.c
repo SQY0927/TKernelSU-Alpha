@@ -101,6 +101,9 @@ static write_op_fn orig_context_write, orig_access_write;
 #define ksu_task_security_struct cred_security_struct
 #endif
 
+static bool selinux_hide_mentions_ksu(const char *str, size_t size);
+static bool selinux_hide_mentions_lsposed(const char *str, size_t size);
+
 static ssize_t my_write_context(struct file *file, char *buf, size_t size)
 {
     // apply to all app uids
