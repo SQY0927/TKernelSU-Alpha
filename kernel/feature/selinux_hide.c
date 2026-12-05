@@ -135,37 +135,6 @@ out:
     return length;
 }
 
-#define KSU_AV_CACHE_SIZE 64
-
-struct ksu_av_cache_entry {
-    u64 key;
-    struct selinux_policy *policy;
-    struct av_decision avd;
-    u8 valid;
-};
-
-static struct ksu_av_cache_entry ksu_av_cache[KSU_AV_CACHE_SIZE];
-
-/* FNV-1a over both context strings; no allocation and no lock. */
-static u64 ksu_av_hash(const char *scon, const char *tcon, u16 tclass)
-{
-    u64 hash = 1469598103934665603ULL;
-
-    while (*scon) {
-        hash ^= (u8)*scon++;
-        hash *= 1099511628211ULL;
-    }
-    hash ^= 0xff;
-    hash *= 1099511628211ULL;
-    while (*tcon) {
-        hash ^= (u8)*tcon++;
-        hash *= 1099511628211ULL;
-    }
-    hash ^= tclass;
-    hash *= 1099511628211ULL;
-    return hash;
-}
-
 static ssize_t my_write_access(struct file *file, char *buf, size_t size)
 {
     // apply to all app uids
@@ -174,8 +143,6 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
     }
     char scon[512], tcon[512];
     u32 ssid, tsid, sconlen, tconlen;
-    u64 key;
-    struct ksu_av_cache_entry *ce;
     u16 tclass;
     struct av_decision avd;
     ssize_t length;
@@ -188,33 +155,22 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
     if (sscanf(buf, "%511s %511s %hu", scon, tcon, &tclass) != 3)
         goto out;
 
-    key = ksu_av_hash(scon, tcon, tclass);
-    ce = &ksu_av_cache[key & (KSU_AV_CACHE_SIZE - 1)];
-    if (smp_load_acquire(&ce->valid) && ce->policy == backup_sepolicy && READ_ONCE(ce->key) == key) {
-        avd = ce->avd;
-    } else {
-        sconlen = strlen(scon);
-        tconlen = strlen(tcon);
+    sconlen = strlen(scon);
+    tconlen = strlen(tcon);
 
-        length = security_context_to_sid_with_policy(backup_sepolicy, scon, sconlen, &ssid, SECSID_NULL, GFP_ATOMIC,
-                                                     NULL, NULL);
-        if (length) {
-            goto out;
-        }
-
-        length = security_context_to_sid_with_policy(backup_sepolicy, tcon, tconlen, &tsid, SECSID_NULL, GFP_ATOMIC,
-                                                     NULL, NULL);
-        if (length) {
-            goto out;
-        }
-
-        security_compute_av_user_with_policy(backup_sepolicy, ssid, tsid, tclass, &avd);
-
-        ce->key = key;
-        ce->policy = backup_sepolicy;
-        ce->avd = avd;
-        smp_store_release(&ce->valid, 1);
+    length = security_context_to_sid_with_policy(backup_sepolicy, scon, sconlen, &ssid, SECSID_NULL, GFP_ATOMIC,
+                                                 NULL, NULL);
+    if (length) {
+        goto out;
     }
+
+    length = security_context_to_sid_with_policy(backup_sepolicy, tcon, tconlen, &tsid, SECSID_NULL, GFP_ATOMIC,
+                                                 NULL, NULL);
+    if (length) {
+        goto out;
+    }
+
+    security_compute_av_user_with_policy(backup_sepolicy, ssid, tsid, tclass, &avd);
 
     // stock reads 1; a loader load_policy may have bumped the backup before we load
     avd.seqno = 1;
@@ -303,6 +259,11 @@ static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
     }
     if (!size) {
         goto call_orig;
+    }
+
+    /* Fast reject for private domains without touching the policy tables. */
+    if (strnstr(str, "ksu", size) || strnstr(str, "lsposed", size)) {
+        return -ENOENT;
     }
 
     /*
