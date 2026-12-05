@@ -106,6 +106,17 @@ static write_op_fn orig_context_write, orig_access_write;
 #define SECCLASS_PROCESS 2
 #endif
 
+/*
+ * Diagnostic bits (module param probe_mode): forward one hook straight to the
+ * stock handler so a probe sees byte-identical behaviour and cost.
+ */
+extern int ksu_probe_mode;
+#define KSU_PROBE_CONTEXT (1 << 0)
+#define KSU_PROBE_ACCESS (1 << 1)
+#define KSU_PROBE_SETPROCATTR (1 << 2)
+#define KSU_PROBE_SETXATTR (1 << 3)
+#define KSU_PROBE_ALL (KSU_PROBE_CONTEXT | KSU_PROBE_ACCESS | KSU_PROBE_SETPROCATTR | KSU_PROBE_SETXATTR)
+
 /* Bounded substring search: the context write buffer is not NUL-terminated. */
 static bool ksu_contains(const char *buf, size_t len, const char *needle, size_t nlen)
 {
@@ -136,6 +147,10 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
 {
     ssize_t length;
 
+    if (unlikely(ksu_probe_mode & KSU_PROBE_CONTEXT)) {
+        return orig_context_write(file, buf, size);
+    }
+
     // apply to all app uids
     if (likely(current_uid().val < 10000)) {
         return orig_context_write(file, buf, size);
@@ -157,6 +172,10 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
     u32 allowed, auditallow, auditdeny, flags, seqno, ignored;
     u16 tclass;
     ssize_t length;
+
+    if (unlikely(ksu_probe_mode & KSU_PROBE_ACCESS)) {
+        return orig_access_write(file, buf, size);
+    }
 
     // apply to all app uids
     if (likely(current_uid().val < 10000)) {
@@ -244,6 +263,10 @@ static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
      *   - 合法上下文：交给原厂做 SETCURRENT / DYNTRANSITION / ptrace 检查，
      *     这里不重复实现，也不产生额外审计。
      */
+    if (unlikely(ksu_probe_mode & KSU_PROBE_SETPROCATTR)) {
+        goto call_orig;
+    }
+
     if (likely(current_uid().val < 10000)) {
         goto call_orig;
     }
@@ -311,6 +334,9 @@ static int __nocfi my_inode_setxattr(struct dentry *dentry, const char *name, co
     struct common_audit_data ad;
     u32 sid = current_sid(), newsid, backup_sid;
     int rc, backup_rc;
+
+    if (unlikely(ksu_probe_mode & KSU_PROBE_SETXATTR))
+        goto call_orig;
 
     if (likely(current_uid().val < 10000) || strcmp(name, XATTR_NAME_SELINUX))
         goto call_orig;
