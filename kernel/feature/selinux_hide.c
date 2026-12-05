@@ -260,6 +260,21 @@ static bool ksu_context_type_slice(const char *s, size_t len, const char **type,
     return false;
 }
 
+/* Bounded substring search inside a type name slice (not NUL-terminated). */
+static bool ksu_slice_contains(const char *s, size_t len, const char *needle, size_t nlen)
+{
+    size_t i;
+
+    if (!nlen || nlen > len)
+        return false;
+
+    for (i = 0; i + nlen <= len; i++) {
+        if (!memcmp(s + i, needle, nlen))
+            return true;
+    }
+    return false;
+}
+
 /*
  * True when the type exists in the pre-KSU policy. Unparsable input and a
  * table that is not built yet both defer to the stock handler, so the hooks
@@ -270,10 +285,20 @@ static bool ksu_type_is_stock_known(const char *s, size_t len)
     const char *type;
     size_t type_len;
 
-    if (!READ_ONCE(ksu_type_set_ready))
-        return true;
     if (!ksu_context_type_slice(s, len, &type, &type_len))
         return true;
+
+    /*
+     * KSU only ever adds types named ksu / ksu_file / lsposed_*. Checking the
+     * name first keeps the hooks effective even when the snapshot cannot be
+     * built (mirror mismatch), so hiding never silently disappears.
+     */
+    if (ksu_slice_contains(type, type_len, "ksu", 3) || ksu_slice_contains(type, type_len, "lsposed", 7))
+        return false;
+
+    if (!READ_ONCE(ksu_type_set_ready))
+        return true;
+
     return ksu_type_set_has(ksu_hash_type(type, type_len));
 }
 
