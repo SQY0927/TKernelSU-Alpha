@@ -226,18 +226,18 @@ static int hide_maps_patch_show(const char *ops_name, const char *show_name, hid
     unsigned long ops_addr = find_kernel_symbol_exact(ops_name);
     unsigned long show_addr = find_kernel_symbol_exact(show_name);
     void **show_slot;
-    hide_maps_show_fn current;
+    hide_maps_show_fn cur;
 
     if (!ops_addr || !show_addr)
         return -ENOENT;
 
     show_slot = (void **)(ops_addr + offsetof(struct seq_operations, show));
-    current = (hide_maps_show_fn)READ_ONCE(*show_slot);
-    if (current != (hide_maps_show_fn)show_addr)
+    cur = (hide_maps_show_fn)READ_ONCE(*show_slot);
+    if (cur != (hide_maps_show_fn)show_addr)
         return -EINVAL;
 
     /* Publish the original before the slot starts pointing at our wrapper. */
-    *orig = current;
+    *orig = cur;
     *slot = show_slot;
     if (ksu_patch_text(show_slot, &replacement, sizeof(replacement), KSU_PATCH_TEXT_FLUSH_DCACHE)) {
         *orig = NULL;
