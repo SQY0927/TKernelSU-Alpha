@@ -115,7 +115,7 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
         ksu_avc_has_perm_compat(current_sid(), SECINITSID_SECURITY, SECCLASS_SECURITY, SECURITY__CHECK_CONTEXT, NULL);
     if (length)
         goto out;
-    length = security_context_to_sid_with_policy(backup_sepolicy, buf, size, &sid, SECSID_NULL, GFP_KERNEL, NULL, NULL);
+    length = security_context_to_sid_with_policy(backup_sepolicy, buf, size, &sid, SECSID_NULL, GFP_ATOMIC, NULL, NULL);
     if (length) {
         goto out;
     }
@@ -125,12 +125,8 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
         goto out;
 
     length = -ERANGE;
-    if (len > SIMPLE_TRANSACTION_LIMIT) {
-        pr_err("SELinux: %s:  context size (%u) exceeds "
-               "payload max\n",
-               __func__, len);
+    if (len > SIMPLE_TRANSACTION_LIMIT)
         goto out;
-    }
 
     memcpy(buf, canon, len);
     length = len;
@@ -139,14 +135,47 @@ out:
     return length;
 }
 
+#define KSU_AV_CACHE_SIZE 64
+
+struct ksu_av_cache_entry {
+    u64 key;
+    struct selinux_policy *policy;
+    struct av_decision avd;
+    u8 valid;
+};
+
+static struct ksu_av_cache_entry ksu_av_cache[KSU_AV_CACHE_SIZE];
+
+/* FNV-1a over both context strings; no allocation and no lock. */
+static u64 ksu_av_hash(const char *scon, const char *tcon, u16 tclass)
+{
+    u64 hash = 1469598103934665603ULL;
+
+    while (*scon) {
+        hash ^= (u8)*scon++;
+        hash *= 1099511628211ULL;
+    }
+    hash ^= 0xff;
+    hash *= 1099511628211ULL;
+    while (*tcon) {
+        hash ^= (u8)*tcon++;
+        hash *= 1099511628211ULL;
+    }
+    hash ^= tclass;
+    hash *= 1099511628211ULL;
+    return hash;
+}
+
 static ssize_t my_write_access(struct file *file, char *buf, size_t size)
 {
     // apply to all app uids
     if (likely(current_uid().val < 10000)) {
         return orig_access_write(file, buf, size);
     }
-    char *scon = NULL, *tcon = NULL;
+    char scon[512], tcon[512];
     u32 ssid, tsid, sconlen, tconlen;
+    u64 key;
+    struct ksu_av_cache_entry *ce;
     u16 tclass;
     struct av_decision avd;
     ssize_t length;
@@ -155,44 +184,43 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
     if (length)
         goto out;
 
-    length = -ENOMEM;
-    scon = kzalloc(size + 1, GFP_KERNEL);
-    if (!scon)
-        goto out;
-
-    length = -ENOMEM;
-    tcon = kzalloc(size + 1, GFP_KERNEL);
-    if (!tcon)
-        goto out;
-
     length = -EINVAL;
-    if (sscanf(buf, "%s %s %hu", scon, tcon, &tclass) != 3)
+    if (sscanf(buf, "%511s %511s %hu", scon, tcon, &tclass) != 3)
         goto out;
 
-    sconlen = strlen(scon);
-    tconlen = strlen(tcon);
+    key = ksu_av_hash(scon, tcon, tclass);
+    ce = &ksu_av_cache[key & (KSU_AV_CACHE_SIZE - 1)];
+    if (smp_load_acquire(&ce->valid) && ce->policy == backup_sepolicy && READ_ONCE(ce->key) == key) {
+        avd = ce->avd;
+    } else {
+        sconlen = strlen(scon);
+        tconlen = strlen(tcon);
 
-    length =
-        security_context_to_sid_with_policy(backup_sepolicy, scon, sconlen, &ssid, SECSID_NULL, GFP_KERNEL, NULL, NULL);
-    if (length) {
-        goto out;
+        length = security_context_to_sid_with_policy(backup_sepolicy, scon, sconlen, &ssid, SECSID_NULL, GFP_ATOMIC,
+                                                     NULL, NULL);
+        if (length) {
+            goto out;
+        }
+
+        length = security_context_to_sid_with_policy(backup_sepolicy, tcon, tconlen, &tsid, SECSID_NULL, GFP_ATOMIC,
+                                                     NULL, NULL);
+        if (length) {
+            goto out;
+        }
+
+        security_compute_av_user_with_policy(backup_sepolicy, ssid, tsid, tclass, &avd);
+
+        ce->key = key;
+        ce->policy = backup_sepolicy;
+        ce->avd = avd;
+        smp_store_release(&ce->valid, 1);
     }
-
-    length =
-        security_context_to_sid_with_policy(backup_sepolicy, tcon, tconlen, &tsid, SECSID_NULL, GFP_KERNEL, NULL, NULL);
-    if (length) {
-        goto out;
-    }
-
-    security_compute_av_user_with_policy(backup_sepolicy, ssid, tsid, tclass, &avd);
 
     // stock reads 1; a loader load_policy may have bumped the backup before we load
     avd.seqno = 1;
     length = scnprintf(buf, SIMPLE_TRANSACTION_LIMIT, "%x %x %x %x %u %x", avd.allowed, 0xffffffff, avd.auditallow,
                        avd.auditdeny, avd.seqno, avd.flags);
 out:
-    kfree(tcon);
-    kfree(scon);
     return length;
 }
 
@@ -283,7 +311,7 @@ static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
      * 直接返回 -ENOENT，不调用 avc_has_perm()，因此不会产生 AVC。
      * 其它错误（-ENOMEM 等）视为基础设施失败，回退原厂。
      */
-    ret = security_context_to_sid_with_policy(backup_sepolicy, str, size, &sid, SECSID_NULL, GFP_KERNEL, NULL, NULL);
+    ret = security_context_to_sid_with_policy(backup_sepolicy, str, size, &sid, SECSID_NULL, GFP_ATOMIC, NULL, NULL);
     if (ret == -EINVAL) {
         return -ENOENT;
     }
@@ -1132,7 +1160,6 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
     // removed: force
     entry = sidtab_search_entry(sidtab, sid);
     if (!entry) {
-        pr_err("SELinux: %s:  unrecognized SID %d\n", __func__, sid);
         rc = -EINVAL;
         goto out_unlock;
     }
@@ -1411,10 +1438,8 @@ static void context_struct_compute_av(struct policydb *policydb, struct context 
         xperms->len = 0;
     }
 
-    if (unlikely(!tclass || tclass > policydb->p_classes.nprim)) {
-        pr_warn_ratelimited("SELinux:  Invalid class %u\n", tclass);
+    if (unlikely(!tclass || tclass > policydb->p_classes.nprim))
         return;
-    }
 
     tclass_datum = policydb->class_val_to_struct[tclass - 1];
 
@@ -1500,20 +1525,16 @@ static void __nocfi security_compute_av_user_with_policy(struct selinux_policy *
     sidtab = policy->sidtab;
 
     scontext = sidtab_search(sidtab, ssid);
-    if (!scontext) {
-        pr_err("SELinux: %s:  unrecognized SID %d\n", __func__, ssid);
+    if (!scontext)
         goto out;
-    }
 
     /* permissive domain? */
     if (ebitmap_get_bit(&policydb->permissive_map, scontext->type))
         avd->flags |= AVD_FLAGS_PERMISSIVE;
 
     tcontext = sidtab_search(sidtab, tsid);
-    if (!tcontext) {
-        pr_err("SELinux: %s:  unrecognized SID %d\n", __func__, tsid);
+    if (!tcontext)
         goto out;
-    }
 
     if (unlikely(!tclass)) {
         if (policydb->allow_unknown)
