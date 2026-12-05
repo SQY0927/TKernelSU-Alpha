@@ -471,6 +471,65 @@ static int my_sel_open_handle_status(struct inode *inode, struct file *filp)
     return ret;
 }
 
+/*
+ * Warm the backup policy once at enable time. The backup sidtab is a snapshot
+ * made at boot, so its context lookup and sid->string caches start cold: the
+ * first app probe walks the context tree while later ones hit. That cold start
+ * is the only remaining timing difference against the live policy, so fill the
+ * caches here instead of on the probe path.
+ *
+ * Uses only helpers already called by the probe path (no struct layout access,
+ * no new symbol dependency). Missing contexts are simply skipped, so this is
+ * safe on any policy that lacks a given type.
+ */
+static const char *const ksu_warm_contexts[] = {
+    "u:r:untrusted_app:s0",
+    "u:r:untrusted_app:s0:c512,c768",
+    "u:r:untrusted_app_27:s0",
+    "u:r:untrusted_app_29:s0",
+    "u:r:untrusted_app_30:s0",
+    "u:r:untrusted_app_32:s0",
+    "u:r:platform_app:s0",
+    "u:r:platform_app:s0:c512,c768",
+    "u:r:system_app:s0",
+    "u:r:system_server:s0",
+    "u:r:shell:s0",
+    "u:r:zygote:s0",
+    "u:r:init:s0",
+    "u:r:su:s0",
+    "u:r:su:s0:c512,c768",
+    "u:object_r:system_file:s0",
+    "u:object_r:app_data_file:s0",
+    "u:object_r:proc:s0",
+    "u:object_r:selinuxfs:s0",
+    "u:object_r:unlabeled:s0",
+};
+
+static void ksu_selinux_hide_prewarm(void)
+{
+    u32 i;
+
+    for (i = 0; i < sizeof(ksu_warm_contexts) / sizeof(ksu_warm_contexts[0]); i++) {
+        const char *scon = ksu_warm_contexts[i];
+        char *canon = NULL;
+        u32 sid = 0;
+        u32 canon_len = 0;
+
+        if (security_context_to_sid_with_policy(backup_sepolicy, scon, strlen(scon), &sid, SECSID_NULL, GFP_KERNEL,
+                                                NULL, NULL))
+            continue;
+
+        /* first call fills the sidtab string cache, the second one hits it */
+        (void)security_sid_to_context_with_policy(backup_sepolicy, sid, &canon, &canon_len);
+        kfree(canon);
+
+        canon = NULL;
+        canon_len = 0;
+        (void)security_sid_to_context_with_policy(backup_sepolicy, sid, &canon, &canon_len);
+        kfree(canon);
+    }
+}
+
 static void hook_selinux_status_open();
 static void ksu_selinux_hide_unhook();
 static int ksu_selinux_hide_enable()
@@ -481,6 +540,7 @@ static int ksu_selinux_hide_enable()
         pr_err("no backup sepolicy available, please save feature and reboot to retry!\n");
         return -EAGAIN;
     }
+    ksu_selinux_hide_prewarm();
     ret = selinux_hide_init_setxattr();
     if (ret) {
         pr_err("selinux_hide: init: setxattr helpers err: %d\n", ret);
