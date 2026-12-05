@@ -149,7 +149,7 @@ static u64 ksu_hash_type(const char *s, size_t len)
     return h | 1ULL; /* 0 marks an empty slot */
 }
 
-static void ksu_type_set_insert(u64 h)
+static bool ksu_type_set_insert(u64 h)
 {
     u32 slot = (u32)h & KSU_TYPE_HASH_MASK;
     u32 n;
@@ -159,12 +159,13 @@ static void ksu_type_set_insert(u64 h)
 
         if (!cur) {
             WRITE_ONCE(ksu_type_hashes[slot], h);
-            return;
+            return true;
         }
         if (cur == h)
-            return;
+            return false;
         slot = (slot + 1) & KSU_TYPE_HASH_MASK;
     }
+    return false;
 }
 
 static bool ksu_type_set_has(u64 h)
@@ -190,26 +191,50 @@ static void ksu_type_set_reset(void)
     WRITE_ONCE(ksu_type_set_ready, false);
 }
 
+static bool ksu_type_set_probe(const char *name)
+{
+    return ksu_type_set_has(ksu_hash_type(name, strlen(name)));
+}
+
 static void ksu_type_set_build(void)
 {
     struct hashtab *htab;
     struct hashtab_node *node;
-    int i;
+    unsigned int count = 0;
+    u32 i;
 
     ksu_type_set_reset();
     if (!backup_sepolicy)
         return;
 
     htab = ksu_types_hashtab(&backup_sepolicy->policydb);
+    if (!htab || !htab->htable || !htab->size || htab->size > (1u << 20))
+        return;
+
     for (i = 0; i < htab->size; i++) {
         for (node = htab->htable[i]; node; node = node->next) {
-            if (node->key)
-                ksu_type_set_insert(ksu_hash_type(node->key, strlen(node->key)));
+            if (!node->key)
+                continue;
+            if (ksu_type_set_insert(ksu_hash_type(node->key, strlen(node->key))))
+                count++;
         }
+    }
+
+    /*
+     * A wrong mirror of the policy structures yields an almost empty table
+     * instead of failing outright. Treat that as "no snapshot": rejecting every
+     * context would stop zygote from spawning app processes.
+     */
+    if (count < 64 || !ksu_type_set_probe("untrusted_app") || !ksu_type_set_probe("system_server") ||
+        !ksu_type_set_probe("platform_app") || !ksu_type_set_probe("init")) {
+        pr_err("selinux_hide: type snapshot unusable (%u types), hiding disabled\n", count);
+        ksu_type_set_reset();
+        return;
     }
 
     smp_wmb();
     WRITE_ONCE(ksu_type_set_ready, true);
+    pr_info("selinux_hide: type snapshot built: %u types\n", count);
 }
 
 /* u:r:type:s0 / u:object_r:type:s0 - the third field is the type. */
@@ -265,6 +290,8 @@ static bool ksu_type_is_stock_known(const char *s, size_t len)
  */
 static ssize_t my_write_context(struct file *file, char *buf, size_t size)
 {
+    ssize_t length;
+
     if (unlikely(ksu_probe_mode & KSU_PROBE_CONTEXT))
         return orig_context_write(file, buf, size);
 
@@ -273,14 +300,19 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
         return orig_context_write(file, buf, size);
 
     /*
-     * A type that only exists after our load_policy must fail exactly like the
-     * stock handler fails on it, and it must fail before any policy work so the
-     * error path costs the same as stock.
+     * Let the stock handler answer first: a broken snapshot can then only stop
+     * hiding, it can never turn a valid context into a failure. The context is
+     * only rewritten to the stock error when the snapshot positively says the
+     * type does not exist in the pre-KSU policy.
      */
-    if (!ksu_type_is_stock_known(buf, size))
+    length = orig_context_write(file, buf, size);
+    if (length <= 0)
+        return length;
+
+    if (!ksu_type_is_stock_known(buf, length))
         return -EINVAL;
 
-    return orig_context_write(file, buf, size);
+    return length;
 }
 
 static ssize_t my_write_access(struct file *file, char *buf, size_t size)
@@ -303,13 +335,14 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
     if (sscanf(buf, "%511s %511s %hu", scon, tcon, &tclass) != 3)
         return length;
 
-    /* A type that only exists after ksu's load_policy must look nonexistent. */
-    if (!ksu_type_is_stock_known(scon, strlen(scon)) || !ksu_type_is_stock_known(tcon, strlen(tcon)))
-        return length;
-
+    /* The stock handler overwrites buf with its answer, so parse beforehand. */
     length = orig_access_write(file, buf, size);
     if (length <= 0)
         return length;
+
+    /* A type that only exists after ksu's load_policy must look nonexistent. */
+    if (!ksu_type_is_stock_known(scon, strlen(scon)) || !ksu_type_is_stock_known(tcon, strlen(tcon)))
+        return -EINVAL;
 
     /* stock output: allowed, 0xffffffff, auditallow, auditdeny, seqno, flags */
     if (sscanf(buf, "%x %x %x %x %u %x", &allowed, &ignored, &auditallow, &auditdeny, &seqno, &flags) != 6)
@@ -401,9 +434,11 @@ static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
     }
 
     /*
-     * 目标 type 只存在于 load_policy 之后的 live 策略时，按原厂语义回答
-     * “该域不存在”。判定来自启用时对备份策略做的快照，不是名字约定，
-     * 也不需要在热路径上查策略树。
+     * Rejected before the stock handler runs: the live policy would accept a ksu
+     * context and actually switch the process domain, so answering "no such
+     * domain" afterwards would leave a visible side effect. Safe to decide first
+     * because the snapshot is validated at build time and falls back to
+     * fail-open, never to fail-closed.
      */
     if (!ksu_type_is_stock_known(str, size)) {
         return -ENOENT;
