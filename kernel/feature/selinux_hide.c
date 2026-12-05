@@ -117,19 +117,139 @@ extern int ksu_probe_mode;
 #define KSU_PROBE_SETXATTR (1 << 3)
 #define KSU_PROBE_ALL (KSU_PROBE_CONTEXT | KSU_PROBE_ACCESS | KSU_PROBE_SETPROCATTR | KSU_PROBE_SETXATTR)
 
-/* Bounded substring search: the context write buffer is not NUL-terminated. */
-static bool ksu_contains(const char *buf, size_t len, const char *needle, size_t nlen)
+/*
+ * Set of type names that exist in the pre-KSU policy snapshot.
+ *
+ * The snapshot is the ground truth for "what would a stock kernel accept":
+ * anything not in it was added by our load_policy and must look nonexistent.
+ * Walking the policy tree per query would cost microseconds, which is exactly
+ * what a timing side channel measures, so the names are hashed once at enable
+ * time and the hot path only does a table lookup.
+ */
+#define KSU_TYPE_HASH_BITS 12
+#define KSU_TYPE_HASH_MASK ((1u << KSU_TYPE_HASH_BITS) - 1)
+
+static u64 ksu_type_hashes[KSU_TYPE_HASH_MASK + 1];
+static bool ksu_type_set_ready;
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+#define ksu_types_hashtab(policydb) (&(policydb)->p_types.table)
+#else
+#define ksu_types_hashtab(policydb) ((policydb)->p_types.table)
+#endif
+
+static u64 ksu_hash_type(const char *s, size_t len)
 {
-    size_t i;
+    u64 h = 1469598103934665603ULL;
 
-    if (!nlen || nlen > len)
-        return false;
+    while (len--) {
+        h ^= (u8)*s++;
+        h *= 1099511628211ULL;
+    }
+    return h | 1ULL; /* 0 marks an empty slot */
+}
 
-    for (i = 0; i + nlen <= len; i++) {
-        if (!memcmp(buf + i, needle, nlen))
+static void ksu_type_set_insert(u64 h)
+{
+    u32 slot = (u32)h & KSU_TYPE_HASH_MASK;
+    u32 n;
+
+    for (n = 0; n <= KSU_TYPE_HASH_MASK; n++) {
+        u64 cur = READ_ONCE(ksu_type_hashes[slot]);
+
+        if (!cur) {
+            WRITE_ONCE(ksu_type_hashes[slot], h);
+            return;
+        }
+        if (cur == h)
+            return;
+        slot = (slot + 1) & KSU_TYPE_HASH_MASK;
+    }
+}
+
+static bool ksu_type_set_has(u64 h)
+{
+    u32 slot = (u32)h & KSU_TYPE_HASH_MASK;
+    u32 n;
+
+    for (n = 0; n <= KSU_TYPE_HASH_MASK; n++) {
+        u64 cur = READ_ONCE(ksu_type_hashes[slot]);
+
+        if (!cur)
+            return false;
+        if (cur == h)
             return true;
+        slot = (slot + 1) & KSU_TYPE_HASH_MASK;
     }
     return false;
+}
+
+static void ksu_type_set_reset(void)
+{
+    memset(ksu_type_hashes, 0, sizeof(ksu_type_hashes));
+    WRITE_ONCE(ksu_type_set_ready, false);
+}
+
+static void ksu_type_set_build(void)
+{
+    struct hashtab *htab;
+    struct hashtab_node *node;
+    int i;
+
+    ksu_type_set_reset();
+    if (!backup_sepolicy)
+        return;
+
+    htab = ksu_types_hashtab(&backup_sepolicy->policydb);
+    for (i = 0; i < htab->size; i++) {
+        for (node = htab->htable[i]; node; node = node->next) {
+            if (node->key)
+                ksu_type_set_insert(ksu_hash_type(node->key, strlen(node->key)));
+        }
+    }
+
+    smp_wmb();
+    WRITE_ONCE(ksu_type_set_ready, true);
+}
+
+/* u:r:type:s0 / u:object_r:type:s0 - the third field is the type. */
+static bool ksu_context_type_slice(const char *s, size_t len, const char **type, size_t *type_len)
+{
+    size_t i, colons = 0, start = 0;
+
+    for (i = 0; i < len; i++) {
+        if (s[i] == '\n')
+            break;
+        if (s[i] != ':')
+            continue;
+
+        colons++;
+        if (colons == 2) {
+            start = i + 1;
+        } else if (colons == 3) {
+            *type = s + start;
+            *type_len = i - start;
+            return *type_len > 0;
+        }
+    }
+    return false;
+}
+
+/*
+ * True when the type exists in the pre-KSU policy. Unparsable input and a
+ * table that is not built yet both defer to the stock handler, so the hooks
+ * can never make a stock-valid context fail.
+ */
+static bool ksu_type_is_stock_known(const char *s, size_t len)
+{
+    const char *type;
+    size_t type_len;
+
+    if (!READ_ONCE(ksu_type_set_ready))
+        return true;
+    if (!ksu_context_type_slice(s, len, &type, &type_len))
+        return true;
+    return ksu_type_set_has(ksu_hash_type(type, type_len));
 }
 
 /*
@@ -145,25 +265,22 @@ static bool ksu_contains(const char *buf, size_t len, const char *needle, size_t
  */
 static ssize_t my_write_context(struct file *file, char *buf, size_t size)
 {
-    ssize_t length;
-
-    if (unlikely(ksu_probe_mode & KSU_PROBE_CONTEXT)) {
+    if (unlikely(ksu_probe_mode & KSU_PROBE_CONTEXT))
         return orig_context_write(file, buf, size);
-    }
 
     // apply to all app uids
-    if (likely(current_uid().val < 10000)) {
+    if (likely(current_uid().val < 10000))
         return orig_context_write(file, buf, size);
-    }
 
-    length = orig_context_write(file, buf, size);
-    if (length <= 0)
-        return length;
-
-    if (ksu_contains(buf, length, "ksu", 3) || ksu_contains(buf, length, "lsposed", 7))
+    /*
+     * A type that only exists after our load_policy must fail exactly like the
+     * stock handler fails on it, and it must fail before any policy work so the
+     * error path costs the same as stock.
+     */
+    if (!ksu_type_is_stock_known(buf, size))
         return -EINVAL;
 
-    return length;
+    return orig_context_write(file, buf, size);
 }
 
 static ssize_t my_write_access(struct file *file, char *buf, size_t size)
@@ -187,7 +304,7 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
         return length;
 
     /* A type that only exists after ksu's load_policy must look nonexistent. */
-    if (strstr(scon, "ksu") || strstr(tcon, "ksu") || strstr(scon, "lsposed") || strstr(tcon, "lsposed"))
+    if (!ksu_type_is_stock_known(scon, strlen(scon)) || !ksu_type_is_stock_known(tcon, strlen(tcon)))
         return length;
 
     length = orig_access_write(file, buf, size);
@@ -251,15 +368,11 @@ typedef int (*setprocattr_fn)(const char *name, void *value, size_t size);
 static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
 {
     char *str = value;
-    u32 sid;
-    int ret;
 
     /*
-     * 隐藏层只在“目标上下文确实属于 KSU 私有域”时回答不存在，其它任何
-     * 情况都必须回到原厂实现：
+     * 隐藏层只在“目标上下文属于 KSU 私有域”时回答不存在，其它任何情况都
+     * 原样交给原厂实现：
      *   - 非 app uid / 非 current：与本特性无关；
-     *   - 备份策略缺失、策略未就绪、内存不足：属于内部基础设施失败，
-     *     绝不能把 errno 抛给 zygote / app；
      *   - 合法上下文：交给原厂做 SETCURRENT / DYNTRANSITION / ptrace 检查，
      *     这里不重复实现，也不产生额外审计。
      */
@@ -275,10 +388,6 @@ static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
         goto call_orig;
     }
 
-    if (!backup_sepolicy) {
-        goto call_orig;
-    }
-
     if (!size || !str[0] || str[0] == '\n') {
         goto call_orig;
     }
@@ -291,23 +400,13 @@ static int __nocfi my_setprocattr(const char *name, void *value, size_t size)
         goto call_orig;
     }
 
-    /* Fast reject for private domains without touching the policy tables. */
-    if (strnstr(str, "ksu", size) || strnstr(str, "lsposed", size)) {
-        return -ENOENT;
-    }
-
     /*
-     * 在干净策略（KSU 改动前的快照）里解析目标上下文。ksu/ksu_file 等
-     * KSU 私有类型只存在于 live 策略，解析失败即“该域不存在”：
-     * 直接返回 -ENOENT，不调用 avc_has_perm()，因此不会产生 AVC。
-     * 其它错误（-ENOMEM 等）视为基础设施失败，回退原厂。
+     * 目标 type 只存在于 load_policy 之后的 live 策略时，按原厂语义回答
+     * “该域不存在”。判定来自启用时对备份策略做的快照，不是名字约定，
+     * 也不需要在热路径上查策略树。
      */
-    ret = security_context_to_sid_with_policy(backup_sepolicy, str, size, &sid, SECSID_NULL, GFP_ATOMIC, NULL, NULL);
-    if (ret == -EINVAL) {
+    if (!ksu_type_is_stock_known(str, size)) {
         return -ENOENT;
-    }
-    if (ret) {
-        goto call_orig;
     }
 
 call_orig:
@@ -514,6 +613,7 @@ static int ksu_selinux_hide_enable()
         pr_err("no backup sepolicy available, please save feature and reboot to retry!\n");
         return -EAGAIN;
     }
+    ksu_type_set_build();
     ret = selinux_hide_init_setxattr();
     if (ret) {
         pr_err("selinux_hide: init: setxattr helpers err: %d\n", ret);
@@ -724,6 +824,7 @@ void ksu_selinux_hide_drop_backup_if_unused()
     mutex_lock(&selinux_hide_mutex);
     if (!ksu_selinux_hide_keep_backup && backup_sepolicy) {
         pr_info("selinux_hide is not enabled - drop backup_sepolicy\n");
+        ksu_type_set_reset();
         sidtab_destroy(backup_sepolicy->sidtab);
         kfree(backup_sepolicy->sidtab);
         ksu_destroy_sepolicy(backup_sepolicy);
