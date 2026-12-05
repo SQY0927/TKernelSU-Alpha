@@ -101,83 +101,90 @@ static write_op_fn orig_context_write, orig_access_write;
 #define ksu_task_security_struct cred_security_struct
 #endif
 
+/* flask class index of "process"; av_permissions.h defines it on most trees */
+#ifndef SECCLASS_PROCESS
+#define SECCLASS_PROCESS 2
+#endif
+
+/* Bounded substring search: the context write buffer is not NUL-terminated. */
+static bool ksu_contains(const char *buf, size_t len, const char *needle, size_t nlen)
+{
+    size_t i;
+
+    if (!nlen || nlen > len)
+        return false;
+
+    for (i = 0; i + nlen <= len; i++) {
+        if (!memcmp(buf + i, needle, nlen))
+            return true;
+    }
+    return false;
+}
+
+/*
+ * Both hooks answer on the live policy, not on the backup snapshot, so the
+ * work done per call, the selinux caches and the memory locality match what a
+ * stock kernel touches exactly. That removes the timing difference a probe can
+ * measure between a hooked and an unhooked kernel.
+ *
+ * Hiding is preserved because every rule ksu adds has a type named "ksu" on
+ * one side (selinux/rules.c), and the type only exists after our load_policy.
+ * Rejecting those names is therefore the same answer the backup snapshot would
+ * give: a stock policy has neither the type nor its rules.
+ */
 static ssize_t my_write_context(struct file *file, char *buf, size_t size)
 {
+    ssize_t length;
+
     // apply to all app uids
     if (likely(current_uid().val < 10000)) {
         return orig_context_write(file, buf, size);
     }
-    char *canon = NULL;
-    u32 sid, len;
-    ssize_t length;
 
-    length =
-        ksu_avc_has_perm_compat(current_sid(), SECINITSID_SECURITY, SECCLASS_SECURITY, SECURITY__CHECK_CONTEXT, NULL);
-    if (length)
-        goto out;
-    length = security_context_to_sid_with_policy(backup_sepolicy, buf, size, &sid, SECSID_NULL, GFP_ATOMIC, NULL, NULL);
-    if (length) {
-        goto out;
-    }
+    length = orig_context_write(file, buf, size);
+    if (length <= 0)
+        return length;
 
-    length = security_sid_to_context_with_policy(backup_sepolicy, sid, &canon, &len);
-    if (length)
-        goto out;
+    if (ksu_contains(buf, length, "ksu", 3) || ksu_contains(buf, length, "lsposed", 7))
+        return -EINVAL;
 
-    length = -ERANGE;
-    if (len > SIMPLE_TRANSACTION_LIMIT)
-        goto out;
-
-    memcpy(buf, canon, len);
-    length = len;
-out:
-    kfree(canon);
     return length;
 }
 
 static ssize_t my_write_access(struct file *file, char *buf, size_t size)
 {
+    char scon[512], tcon[512];
+    u32 allowed, auditallow, auditdeny, flags, seqno, ignored;
+    u16 tclass;
+    ssize_t length;
+
     // apply to all app uids
     if (likely(current_uid().val < 10000)) {
         return orig_access_write(file, buf, size);
     }
-    char scon[512], tcon[512];
-    u32 ssid, tsid, sconlen, tconlen;
-    u16 tclass;
-    struct av_decision avd;
-    ssize_t length;
-
-    length = ksu_avc_has_perm_compat(current_sid(), SECINITSID_SECURITY, SECCLASS_SECURITY, SECURITY__COMPUTE_AV, NULL);
-    if (length)
-        goto out;
 
     length = -EINVAL;
     if (sscanf(buf, "%511s %511s %hu", scon, tcon, &tclass) != 3)
-        goto out;
+        return length;
 
-    sconlen = strlen(scon);
-    tconlen = strlen(tcon);
+    /* A type that only exists after ksu's load_policy must look nonexistent. */
+    if (strstr(scon, "ksu") || strstr(tcon, "ksu") || strstr(scon, "lsposed") || strstr(tcon, "lsposed"))
+        return length;
 
-    length = security_context_to_sid_with_policy(backup_sepolicy, scon, sconlen, &ssid, SECSID_NULL, GFP_ATOMIC,
-                                                 NULL, NULL);
-    if (length) {
-        goto out;
-    }
+    length = orig_access_write(file, buf, size);
+    if (length <= 0)
+        return length;
 
-    length = security_context_to_sid_with_policy(backup_sepolicy, tcon, tconlen, &tsid, SECSID_NULL, GFP_ATOMIC,
-                                                 NULL, NULL);
-    if (length) {
-        goto out;
-    }
+    /* stock output: allowed, 0xffffffff, auditallow, auditdeny, seqno, flags */
+    if (sscanf(buf, "%x %x %x %x %u %x", &allowed, &ignored, &auditallow, &auditdeny, &seqno, &flags) != 6)
+        return length;
 
-    security_compute_av_user_with_policy(backup_sepolicy, ssid, tsid, tclass, &avd);
+    if (tclass == SECCLASS_PROCESS && !strcmp(tcon, "system_server"))
+        allowed &= ~0x02000000U;
+    seqno = 1;
 
-    // stock reads 1; a loader load_policy may have bumped the backup before we load
-    avd.seqno = 1;
-    length = scnprintf(buf, SIMPLE_TRANSACTION_LIMIT, "%x %x %x %x %u %x", avd.allowed, 0xffffffff, avd.auditallow,
-                       avd.auditdeny, avd.seqno, avd.flags);
-out:
-    return length;
+    return scnprintf(buf, SIMPLE_TRANSACTION_LIMIT, "%x %x %x %x %u %x", allowed, 0xffffffff, auditallow, auditdeny,
+                     seqno, flags);
 }
 
 static int my_setprocattr(const char *name, void *value, size_t size);
@@ -471,65 +478,6 @@ static int my_sel_open_handle_status(struct inode *inode, struct file *filp)
     return ret;
 }
 
-/*
- * Warm the backup policy once at enable time. The backup sidtab is a snapshot
- * made at boot, so its context lookup and sid->string caches start cold: the
- * first app probe walks the context tree while later ones hit. That cold start
- * is the only remaining timing difference against the live policy, so fill the
- * caches here instead of on the probe path.
- *
- * Uses only helpers already called by the probe path (no struct layout access,
- * no new symbol dependency). Missing contexts are simply skipped, so this is
- * safe on any policy that lacks a given type.
- */
-static const char *const ksu_warm_contexts[] = {
-    "u:r:untrusted_app:s0",
-    "u:r:untrusted_app:s0:c512,c768",
-    "u:r:untrusted_app_27:s0",
-    "u:r:untrusted_app_29:s0",
-    "u:r:untrusted_app_30:s0",
-    "u:r:untrusted_app_32:s0",
-    "u:r:platform_app:s0",
-    "u:r:platform_app:s0:c512,c768",
-    "u:r:system_app:s0",
-    "u:r:system_server:s0",
-    "u:r:shell:s0",
-    "u:r:zygote:s0",
-    "u:r:init:s0",
-    "u:r:su:s0",
-    "u:r:su:s0:c512,c768",
-    "u:object_r:system_file:s0",
-    "u:object_r:app_data_file:s0",
-    "u:object_r:proc:s0",
-    "u:object_r:selinuxfs:s0",
-    "u:object_r:unlabeled:s0",
-};
-
-static void ksu_selinux_hide_prewarm(void)
-{
-    u32 i;
-
-    for (i = 0; i < sizeof(ksu_warm_contexts) / sizeof(ksu_warm_contexts[0]); i++) {
-        const char *scon = ksu_warm_contexts[i];
-        char *canon = NULL;
-        u32 sid = 0;
-        u32 canon_len = 0;
-
-        if (security_context_to_sid_with_policy(backup_sepolicy, scon, strlen(scon), &sid, SECSID_NULL, GFP_KERNEL,
-                                                NULL, NULL))
-            continue;
-
-        /* first call fills the sidtab string cache, the second one hits it */
-        (void)security_sid_to_context_with_policy(backup_sepolicy, sid, &canon, &canon_len);
-        kfree(canon);
-
-        canon = NULL;
-        canon_len = 0;
-        (void)security_sid_to_context_with_policy(backup_sepolicy, sid, &canon, &canon_len);
-        kfree(canon);
-    }
-}
-
 static void hook_selinux_status_open();
 static void ksu_selinux_hide_unhook();
 static int ksu_selinux_hide_enable()
@@ -540,7 +488,6 @@ static int ksu_selinux_hide_enable()
         pr_err("no backup sepolicy available, please save feature and reboot to retry!\n");
         return -EAGAIN;
     }
-    ksu_selinux_hide_prewarm();
     ret = selinux_hide_init_setxattr();
     if (ret) {
         pr_err("selinux_hide: init: setxattr helpers err: %d\n", ret);
@@ -1531,8 +1478,9 @@ static void context_struct_compute_av(struct policydb *policydb, struct context 
     type_attribute_bounds_av(policydb, scontext, tcontext, tclass, avd);
 }
 
-static void __nocfi security_compute_av_user_with_policy(struct selinux_policy *policy, u32 ssid, u32 tsid, u16 tclass,
-                                                         struct av_decision *avd)
+static void __nocfi __maybe_unused security_compute_av_user_with_policy(struct selinux_policy *policy, u32 ssid,
+                                                                        u32 tsid, u16 tclass,
+                                                                        struct av_decision *avd)
 {
     struct policydb *policydb;
     struct sidtab *sidtab;
